@@ -109,6 +109,15 @@ node bin/site-blueprint.mjs mcp                                              # �
 .\sb.exe https://cursor.com 1 2                                 # быстрый запуск: глубина 1, макс. 2 страницы
 ```
 
+### Извлечение дизайн-системы по ссылке
+
+```bash
+node bin/site-blueprint.mjs design https://example.com
+node bin/site-blueprint.mjs design https://example.com --out output/references --no-mobile
+```
+
+Команда анализирует одну страницу в Chromium. В `design.json` будут палитра, шрифтовые стеки и шкала типографики, отступы, скругления, тени, брейкпоинты и порядок секций с их размерами в каждом вьюпорте. Режим подходит для сбора референсов и работает без ключа LLM. Для закрытых страниц нужен публично доступный предпросмотр.
+
 ### MCP-сервер для Cursor / Claude Code / Windsurf
 
 Добавь `site-blueprint` в `.cursor/mcp.json` или `claude_desktop_config.json`, чтобы ИИ-агент мог сам клонировать сайты, вытаскивать дизайн-токены и отдельные секции прямо из чата:

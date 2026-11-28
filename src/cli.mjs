@@ -33,12 +33,17 @@ async function runInteractiveMenu(opts) {
   console.log(`  ${color.bold('5.')} 🩹 Собрать проект и починить ошибки (heal)`);
   console.log(`  ${color.bold('6.')} 📦 Импортировать capture.zip из расширения`);
   console.log(`  ${color.bold('7.')} 🔌 Запустить MCP-сервер (для Cursor / Claude Code)`);
+  console.log(`  ${color.bold('8.')} 🎨 Извлечь дизайн по ссылке`);
   console.log(`  ${color.bold('0.')} ❌ Выход\n`);
 
-  const choice = (await askMenu(color.bold('  Выберите действие [1-7, 0] (по умолч. 1): '))) || '1';
+  const choice = (await askMenu(color.bold('  Выберите действие [1-8, 0] (по умолч. 1): '))) || '1';
   if (choice === '0' || choice.toLowerCase() === 'q') {
     console.log('  До встречи!');
     return { exit: true, code: 0 };
+  }
+  if (choice === '8') {
+    const url = await askMenu('  Ссылка на страницу: ');
+    return { cmd: 'design', url };
   }
   if (choice === '7') {
     return { cmd: 'mcp' };
@@ -123,6 +128,20 @@ export async function main(argv = process.argv.slice(2)) {
     cmd = res.cmd;
     if (res.url) url = res.url;
     if (res.arg) positional[1] = res.arg;
+  }
+  if (cmd === 'design') {
+    const { extractDesign } = await import('./design.mjs');
+    const input = url || positional[1] || opts.url;
+    if (!input) { log.error('Укажи URL: site-blueprint design https://example.com'); return 2; }
+    try {
+      const file = await extractDesign(input, opts);
+      log.ok(`Дизайн сохранён: ${file}`);
+      return 0;
+    } catch (e) {
+      log.error('Не удалось извлечь дизайн: ' + e.message.split('\n')[0]);
+      if (opts.verbose) console.error(e);
+      return 1;
+    }
   }
   // site-blueprint mcp — Model Context Protocol server over stdio
   if (cmd === 'mcp') {
