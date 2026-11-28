@@ -41,8 +41,8 @@ export async function crawl(startUrl, opts, outDir) {
   const browser = await launchBrowser(opts);
   // one desktop + one mobile context per worker: pages of different contexts render in separate windows,
   // so background tabs are never throttled during hover/screenshot work
-  const sheetCtx = await browser.newContext({ viewport: { width: 800, height: 600 } });
-  const sheets = ops.createSheetMaker(sheetCtx);
+  const sheets = opts.captureScreenshots === false ? null
+    : ops.createSheetMaker(await browser.newContext({ viewport: { width: 800, height: 600 } }));
   const workerCtx = [];
   const ctxFor = async (i) => {
     if (!workerCtx[i]) workerCtx[i] = { d: await newContext(browser, { ...desk, locale: opts.locale, hooks, onBlocked, blockTrackers: opts.blockTrackers !== false }), m: opts.mobile ? await newContext(browser, { ...mobV, mobile: true, locale: opts.locale, hooks, onBlocked, blockTrackers: opts.blockTrackers !== false }) : null };
@@ -121,7 +121,7 @@ export async function crawl(startUrl, opts, outDir) {
         if (emitResponses) hooks.emit('afterResponse', { response: res, url, status: res.status(), resourceType: rt, page, slug: ref.slug });
         if (res.status() >= 300 || url.startsWith('data:')) return;
         if (rt === 'stylesheet') pending.push(res.text().then((t) => { if (!css.has(url) && t.length < 5e6) css.set(url, t); }).catch(() => {}));
-        else if (rt === 'image' || rt === 'font') {
+        else if (opts.assets !== false && (rt === 'image' || rt === 'font')) {
           const len = +(res.headers()['content-length'] || 0); if (len > assets.maxBytes) return;
           pending.push(res.body().then((b) => assets.offer(url, b, res.headers()['content-type'])).catch(() => {}));
         }
@@ -176,9 +176,12 @@ export async function crawl(startUrl, opts, outDir) {
       if (!raw || !raw.tree) return null;
       await hooks.emit('afterExtract', { page, raw, url, slug, view: 'mobile' });
       for (const k of ['html', 'cssVars', 'fontFaces', 'keyframes', 'mediaQueries', 'loadedFonts', 'sheets', 'links', 'forms']) delete raw[k];
-      await ops.freezeMotion(page);
-      const full = await ops.fullScreenshot(page, path.join(shotDir, 'mobile', slug + '.png'), raw.docHeight);
-      await ops.unfreezeMotion(page);
+      let full = null;
+      if (sheets) {
+        await ops.freezeMotion(page);
+        full = await ops.fullScreenshot(page, path.join(shotDir, 'mobile', slug + '.png'), raw.docHeight);
+        await ops.unfreezeMotion(page);
+      }
       const llm = full ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-mobile'), { width: 520, maxH: 2000, max: 2, dpr: 2 }) : [];
       let burger = null;
       if (first && opts.interactions) { burger = await ops.probeBurger(page, path.join(shotDir, 'mobile', slug + '-menu.png')); if (burger) burger.screenshot = rel(burger.screenshot); }
@@ -204,6 +207,7 @@ export async function crawl(startUrl, opts, outDir) {
       const status = resp ? resp.status() : 0;
       const ct = resp ? resp.headers()['content-type'] || '' : '';
       if (ct && !/html|xml/i.test(ct)) { skipped.push({ url: it.url, reason: 'не HTML: ' + ct }); return null; }
+      if (status >= 400 && opts.requireSuccessfulPage && it.depth === 0) throw new Error(`Страница ответила HTTP ${status}`);
       if (status >= 400 && it.depth > 0) { skipped.push({ url: it.url, reason: 'HTTP ' + status }); return null; }
       if (status >= 400) log.warn(`Стартовая страница ответила HTTP ${status} — продолжаю`);
       mark('goto');
@@ -237,10 +241,14 @@ export async function crawl(startUrl, opts, outDir) {
       const html = raw.html; delete raw.html;
       if (html) await writeText(path.join(outDir, 'dom', slug + '.html'), html);
       const { sections } = analyzeSections(raw);
-      await ops.freezeMotion(page);
-      const full = await ops.fullScreenshot(page, path.join(shotDir, 'desktop', slug + '.png'), raw.docHeight); mark('screenshot');
-      const secShots = await ops.sectionShots(page, sections, path.join(shotDir, 'sections', slug), slug); mark('section-shots');
-      await ops.unfreezeMotion(page);
+      let full = null;
+      let secShots = [];
+      if (sheets) {
+        await ops.freezeMotion(page);
+        full = await ops.fullScreenshot(page, path.join(shotDir, 'desktop', slug + '.png'), raw.docHeight); mark('screenshot');
+        secShots = await ops.sectionShots(page, sections, path.join(shotDir, 'sections', slug), slug); mark('section-shots');
+        await ops.unfreezeMotion(page);
+      }
       if (opts.assets && (raw.media || []).some((m) => m.type === 'canvas')) {
         const cv = await ops.snapshotCanvases(page, raw.media, (i) => path.join(outDir, 'project', 'public', 'images', `canvas-${slug}-${i + 1}.png`));
         for (const c of cv) raw.media[c.index].snapshot = '/images/' + path.basename(c.file);
@@ -298,8 +306,9 @@ export async function crawl(startUrl, opts, outDir) {
   let snapList = null;
   try {
     // first page alone (it discovers the navigation), then parallel workers
-    active++;
     const first = pickNext();
+    if (!first) throw new Error('Стартовый URL не ведёт на страницу, доступную для обхода.');
+    active++;
     let rec;
     try { rec = await processPage(first, await ctxFor(0)); } finally { active--; }
     if (!rec) throw new Error('Не удалось загрузить стартовую страницу: ' + (skipped.at(-1)?.reason || ''));
@@ -314,7 +323,7 @@ export async function crawl(startUrl, opts, outDir) {
       } catch (e) { log.warn('Снимки страниц: ' + errMsg(e)); }
     }
   } finally {
-    await sheets.close();
+    await sheets?.close();
     await browser.close().catch(() => {});
   }
   // ---------- persist shared data ----------

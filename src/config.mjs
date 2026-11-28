@@ -118,6 +118,7 @@ site-blueprint 2 — сайт (URL или захват расширения) →
 
 Команды:
   site-blueprint <url> [опции]           обойти сайт (Playwright) и собрать всё; npm start — спросит ссылку
+  site-blueprint design <url> [--out <папка>]  извлечь дизайн страницы в design.json
   site-blueprint --from <папка>          пересобрать из прошлого запуска (без обхода)
   site-blueprint import <capture.zip>    захват из браузерного расширения (ZIP или распакованная папка)
   site-blueprint listen [--port 3005]    приёмник для расширения («Отправить в локальный CLI»), только 127.0.0.1
