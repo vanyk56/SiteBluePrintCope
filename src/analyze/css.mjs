@@ -1,7 +1,54 @@
 import { inc, sortedEntries } from '../util.mjs';
 
+/** Extract balanced @keyframes blocks from raw CSS text without mid-block truncation. */
+export function extractKeyframesFromCss(text, maxBlockLen = 16000) {
+  const out = {};
+  const src = String(text || '');
+  const re = /@(?:-webkit-|-moz-)?keyframes\s+([\w-]+)\s*\{/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    const name = m[1];
+    if (out[name]) continue;
+    let depth = 1;
+    let i = m.index + m[0].length;
+    while (i < src.length && depth > 0) {
+      const ch = src[i];
+      if (ch === '"' || ch === "'") {
+        const q = ch; i++;
+        while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+      } else if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      i++;
+    }
+    if (depth === 0) {
+      const block = src.slice(m.index, i).replace(/^@(?:-webkit-|-moz-)?keyframes/i, '@keyframes');
+      if (block.length <= maxBlockLen) out[name] = block;
+    }
+  }
+  return out;
+}
+
+/** Extract CSS @property rules (used by modern animated gradients and custom-property transitions). */
+export function extractCssProperties(text) {
+  const out = [];
+  const src = String(text || '');
+  const re = /@property\s+(--[\w-]+)\s*\{([^}]*)\}/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    out.push({ name: m[1], rule: m[0] });
+  }
+  return out;
+}
+
 export function analyzeCss(cssFiles, pages) {
   const bp = new Map(); const keyframes = {}; const fontFaces = []; const googleFonts = new Set();
+  const cssProperties = []; const seenProp = new Set();
+  const addProp = (rule) => {
+    const m = /@property\s+(--[\w-]+)/i.exec(rule || '');
+    if (!m || seenProp.has(m[1])) return;
+    seenProp.add(m[1]);
+    cssProperties.push(rule.trim());
+  };
   const addFace = (body, base) => {
     const prop = (k) => { const m = new RegExp('(?:^|;|\\s)' + k + '\\s*:\\s*([^;]+)', 'i').exec(body); return m ? m[1].trim() : ''; };
     const family = prop('font-family').replace(/["']/g, '').trim();
@@ -14,19 +61,21 @@ export function analyzeCss(cssFiles, pages) {
   for (const { url, text } of cssFiles) {
     try { if (/fonts\.googleapis\.com/.test(url)) for (const f of new URL(url).searchParams.getAll('family')) googleFonts.add(f); } catch {}
     for (const m of text.matchAll(/@media[^{]+\{/g)) addMedia(m[0]);
-    for (const m of text.matchAll(/@(?:-webkit-)?keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)) if (!keyframes[m[1]]) keyframes[m[1]] = m[0].slice(0, 2500);
+    for (const [k, v] of Object.entries(extractKeyframesFromCss(text))) if (!keyframes[k]) keyframes[k] = v;
+    for (const pr of extractCssProperties(text)) addProp(pr.rule);
     for (const m of text.matchAll(/@font-face\s*\{([^}]*)\}/g)) addFace(m[1], url);
   }
   for (const p of pages) {
     for (const mq of p.mediaQueries || []) addMedia('(' + mq + ')');
     Object.assign(keyframes, Object.fromEntries(Object.entries(p.keyframes || {}).filter(([k]) => !keyframes[k])));
+    for (const pr of p.cssProperties || []) addProp(pr);
     for (const ff of p.fontFaces || []) fontFaces.push(ff);
     for (const s of p.sheets || []) { try { if (/fonts\.googleapis\.com/.test(s)) for (const f of new URL(s).searchParams.getAll('family')) googleFonts.add(f); } catch {} }
   }
   const seen = new Set();
   const faces = fontFaces.filter((f) => { const k = f.family + '|' + f.weight + '|' + f.style + '|' + (f.src || '').slice(0, 80); if (seen.has(k)) return false; seen.add(k); return true; });
   const breakpoints = sortedEntries(bp).map(([k, count]) => { const [type, px] = k.split(':'); return { type, px: +px, count }; }).filter((b) => b.px >= 320 && b.px <= 2560);
-  return { breakpoints, keyframes, fontFaces: faces, googleFonts: [...googleFonts] };
+  return { breakpoints, keyframes, cssProperties, fontFaces: faces, googleFonts: [...googleFonts] };
 }
 
 export function fontUrlsFromFaces(faces) {

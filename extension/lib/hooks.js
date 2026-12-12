@@ -82,12 +82,14 @@
       hide(proto, 'animate', function animate(keyframes, options) {
         const anim = origAnimate.call(this, keyframes, options);
         try {
-          if (webAnims.length < 120) {
+          if (webAnims.length < 200) {
             const dur = typeof options === 'number' ? options : (options && +options.duration) || 0;
             const delay = (options && +options.delay) || 0;
             const easing = (options && options.easing) || 'linear';
             const iterations = (options && options.iterations) || 1;
-            webAnims.push({ target: this, keyframes, duration: dur, delay, easing: String(easing), iterations });
+            const direction = (options && options.direction) || 'normal';
+            const fill = (options && options.fill) || 'none';
+            webAnims.push({ target: this, keyframes, duration: dur, delay, easing: String(easing), iterations, direction: String(direction), fill: String(fill) });
           }
         } catch (e) {}
         return anim;
@@ -96,4 +98,34 @@
   } catch (e) {}
   hide(W, '__sbWebAnims', () => webAnims);
   hide(W, '__sbRevealMap', revealMap);
+
+  // 5. SPA route discovery via history.pushState / replaceState / popstate (for React/Next/Framer/Vue nav tabs)
+  const spaRoutes = [];
+  const recordRoute = (u) => {
+    try {
+      if (!u) return;
+      const abs = new URL(String(u), location.href).href;
+      if (spaRoutes.length < 300 && !spaRoutes.includes(abs)) spaRoutes.push(abs);
+    } catch (e) {}
+  };
+  try {
+    const H = W.history;
+    if (H && H.pushState) {
+      const origPush = H.pushState.bind(H);
+      hide(H, 'pushState', function pushState(state, title, url) {
+        if (url !== undefined && url !== null) recordRoute(url);
+        return origPush(state, title, url);
+      });
+    }
+    if (H && H.replaceState) {
+      const origReplace = H.replaceState.bind(H);
+      hide(H, 'replaceState', function replaceState(state, title, url) {
+        if (url !== undefined && url !== null) recordRoute(url);
+        return origReplace(state, title, url);
+      });
+    }
+    W.addEventListener('popstate', () => recordRoute(location.href));
+    W.addEventListener('hashchange', () => recordRoute(location.href));
+  } catch (e) {}
+  hide(W, '__sbRoutes', () => spaRoutes.slice());
 })();

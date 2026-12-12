@@ -10,7 +10,8 @@ import { createHooks } from './core/hooks.mjs';
 import { ApiSniffer } from './capture/network.mjs';
 import { SnapshotStore } from './capture/snapshot.mjs';
 import { trackerOf, scanText, mergeTrackers } from './sanitize/trackers.mjs';
-import { loadRobots, sitemapUrls } from './crawl/robots.mjs';
+import { loadRobots, sitemapEntries } from './crawl/robots.mjs';
+import { rankCrawlCandidates, isEligibleCandidate, passesUrlFilters, parseExplicitPages, splitListOpt, parseCspSummary } from './crawl/policy.mjs';
 import * as ops from './crawl/pageops.mjs';
 import { parseSize } from './config.mjs';
 import { log, color } from './log.mjs';
@@ -74,37 +75,73 @@ export async function crawl(startUrl, opts, outDir) {
   } else log.warn('robots.txt игнорируется (--ignore-robots)');
   const delay = Math.max(opts.delay || 0, robots && robots.delay ? Math.min(10, robots.delay) * 1000 : 0);
 
-  const queue = []; const seen = new Set(); let order = 0;
+  const allowList = splitListOpt(opts.allowUrl);
+  const blockList = splitListOpt(opts.blockUrl);
+  const explicitPages = parseExplicitPages(opts.pages, origin);
+  const effectiveMaxPages = explicitPages.length ? Math.max(opts.maxPages || 15, explicitPages.length + 1) : (opts.maxPages || 15);
+  const candidates = new Map();
+  let order = 0;
   const skipped = [];
+  const cspFindings = [];
   const hoverSeen = new Set(); // hover signatures probed so far (shared across pages)
   const dialogSeen = new Set(); // buttons already clicked by the overlay probe (header buttons repeat on every page)
-  const enqueue = (u, depth, prio, from) => {
+  const enqueue = (u, depth, prio, from, extra = {}) => {
     const url = normalizeUrl(u);
-    if (!url || seen.has(url)) return;
-    seen.add(url);
+    if (!url) return;
     if (!sameSite(url, start, opts.subdomains)) return;
     if (!isHtmlLike(url) || SKIP_RE.test(url)) return;
-    if (robots && !robots.allowed(url)) { skipped.push({ url, reason: 'robots.txt' }); return; }
-    queue.push({ url, depth, prio, from, order: order++ });
+    if (!extra.isSeed && !extra.isExplicit && !passesUrlFilters(url, allowList, blockList)) {
+      if (!candidates.has(url)) skipped.push({ url, reason: 'url-filter' });
+      return;
+    }
+    if (robots && !robots.allowed(url)) {
+      if (!candidates.has(url)) skipped.push({ url, reason: 'robots.txt' });
+      return;
+    }
+    const existing = candidates.get(url);
+    if (existing) {
+      existing.depth = Math.min(existing.depth, depth);
+      existing.prio = Math.min(existing.prio, prio);
+      existing.isSeed = Boolean(existing.isSeed || extra.isSeed);
+      existing.isExplicit = Boolean(existing.isExplicit || extra.isExplicit);
+      existing.isNavigation = Boolean(existing.isNavigation || extra.isNavigation);
+      existing.inboundLinks = (existing.inboundLinks || 0) + (extra.inboundLinks ?? 1);
+      if (extra.sitemapPriority !== undefined) existing.sitemapPriority = Math.max(existing.sitemapPriority ?? -1, extra.sitemapPriority);
+      return;
+    }
+    candidates.set(url, {
+      url, depth, prio, from, order: order++, queued: true,
+      isSeed: !!extra.isSeed,
+      isExplicit: !!extra.isExplicit,
+      isNavigation: !!extra.isNavigation,
+      inboundLinks: extra.inboundLinks ?? (extra.isSeed ? 0 : 1),
+      sitemapPriority: extra.sitemapPriority,
+    });
   };
-  enqueue(start, 0, -1, null);
+  enqueue(start, 0, -1, null, { isSeed: true, inboundLinks: 0 });
+  for (const ep of explicitPages) enqueue(ep, ep === start ? 0 : 1, 0, 'pages-opt', { isExplicit: true, isNavigation: true });
   let sitemapCount = 0;
-  if (opts.sitemap && opts.depth > 0 && opts.maxPages > 1) {
-    const urls = await sitemapUrls(ctxD.request, [...((robots && robots.sitemaps) || []), origin + '/sitemap.xml'], opts.maxPages * 10);
-    sitemapCount = urls.length;
-    for (const u of urls) enqueue(u, 1, 5, 'sitemap');
-    if (urls.length) log.info(`sitemap.xml: ${urls.length} адресов`);
+  if (opts.sitemap && (opts.depth > 0 || opts.dryRun) && effectiveMaxPages > 1) {
+    const smEntries = await sitemapEntries(ctxD.request, [...((robots && robots.sitemaps) || []), origin + '/sitemap.xml'], effectiveMaxPages * 15);
+    sitemapCount = smEntries.length;
+    for (const e of smEntries) enqueue(e.url, 1, 5, 'sitemap', { sitemapPriority: e.priority, inboundLinks: 0 });
+    if (smEntries.length) log.info(`sitemap: ${smEntries.length} адресов`);
   }
 
   // ---------- workers ----------
   const pages = []; const finals = new Set(); const tplCount = new Map(); const slugs = new Set();
   let active = 0;
   const pickNext = () => {
-    queue.sort((a, b) => a.depth - b.depth || a.prio - b.prio || a.order - b.order);
-    while (queue.length) {
-      const it = queue.shift();
+    const ready = [...candidates.values()]
+      .filter((c) => c.queued && isEligibleCandidate(c, { maxDepth: opts.depth, priorityOnly: !!opts.priorityOnly }))
+      .sort(rankCrawlCandidates);
+    for (const it of ready) {
+      it.queued = false;
       const key = templateKey(it.url);
-      if (it.depth > 0 && (tplCount.get(key) || 0) >= opts.perTemplate) { skipped.push({ url: it.url, reason: `шаблон ${key} (лимит --per-template ${opts.perTemplate})` }); continue; }
+      if (it.depth > 0 && !it.isExplicit && (tplCount.get(key) || 0) >= opts.perTemplate) {
+        skipped.push({ url: it.url, reason: `шаблон ${key} (лимит --per-template ${opts.perTemplate})` });
+        continue;
+      }
       tplCount.set(key, (tplCount.get(key) || 0) + 1);
       return it;
     }
@@ -119,6 +156,16 @@ export async function crawl(startUrl, opts, outDir) {
       try {
         const rt = res.request().resourceType(); const url = res.url();
         if (emitResponses) hooks.emit('afterResponse', { response: res, url, status: res.status(), resourceType: rt, page, slug: ref.slug });
+        if (rt === 'document' && cspFindings.length < 30) {
+          const hdrs = res.headers();
+          const csp = hdrs['content-security-policy'] || hdrs['content-security-policy-report-only'];
+          if (csp) {
+            const parsed = parseCspSummary(csp);
+            if (parsed && parsed.restrictive.length && !cspFindings.some((x) => x.url === url)) {
+              cspFindings.push({ url, reportOnly: !hdrs['content-security-policy'], restrictive: parsed.restrictive });
+            }
+          }
+        }
         if (res.status() >= 300 || url.startsWith('data:')) return;
         if (rt === 'stylesheet') pending.push(res.text().then((t) => { if (!css.has(url) && t.length < 5e6) css.set(url, t); }).catch(() => {}));
         else if (opts.assets !== false && (rt === 'image' || rt === 'font')) {
@@ -182,7 +229,7 @@ export async function crawl(startUrl, opts, outDir) {
         full = await ops.fullScreenshot(page, path.join(shotDir, 'mobile', slug + '.png'), raw.docHeight);
         await ops.unfreezeMotion(page);
       }
-      const llm = full ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-mobile'), { width: 520, maxH: 2000, max: 2, dpr: 2 }) : [];
+      const llm = full && opts.llm !== false ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-mobile'), { width: 520, maxH: 2000, max: 2, dpr: 2 }) : [];
       let burger = null;
       if (first && opts.interactions) { burger = await ops.probeBurger(page, path.join(shotDir, 'mobile', slug + '-menu.png')); if (burger) burger.screenshot = rel(burger.screenshot); }
       return { raw, finalUrl: page.url(), screenshot: full ? rel(full.file) : null, llm: llm.map((s) => ({ ...s, file: rel(s.file) })), burger };
@@ -246,7 +293,7 @@ export async function crawl(startUrl, opts, outDir) {
       if (sheets) {
         await ops.freezeMotion(page);
         full = await ops.fullScreenshot(page, path.join(shotDir, 'desktop', slug + '.png'), raw.docHeight); mark('screenshot');
-        secShots = await ops.sectionShots(page, sections, path.join(shotDir, 'sections', slug), slug); mark('section-shots');
+        secShots = await ops.sectionShots(page, sections, path.join(shotDir, 'sections', slug), slug, { fullFile: full && full.file }); mark('section-shots');
         await ops.unfreezeMotion(page);
       }
       if (opts.assets && (raw.media || []).some((m) => m.type === 'canvas')) {
@@ -254,7 +301,7 @@ export async function crawl(startUrl, opts, outDir) {
         for (const c of cv) raw.media[c.index].snapshot = '/images/' + path.basename(c.file);
         mark('canvas');
       }
-      const llmDesktop = full ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-desktop'), { width: 1000, maxH: 1800, max: 4 }) : []; mark('llm-sheets');
+      const llmDesktop = full && opts.llm !== false ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-desktop'), { width: 1000, maxH: 1800, max: 4 }) : []; mark('llm-sheets');
       const probes = { hover: [], dropdowns: [], tabs: [], expand: [], details: [] };
       await page.bringToFront().catch(() => {});
       if (opts.hover) {
@@ -265,7 +312,7 @@ export async function crawl(startUrl, opts, outDir) {
       if (opts.interactions) Object.assign(probes, await ops.probeInteractions(page, raw.interactive || [])); mark('interactions');
       if (opts.interactions) { probes.dialogs = (await ops.probeDialogs(page, raw.interactive || [], path.join(shotDir, 'interactions'), slug, { skip: dialogSeen })).map((d) => ({ ...d, screenshot: rel(d.screenshot) })); mark('dialogs'); }
       await cap.flush();
-      await saveRawAssets(raw, assets, fonts); mark('save-assets');
+      await saveRawAssets(raw, assets, fonts, { timeoutMs: 90000 }); mark('save-assets');
       const mobile = c.m ? await processMobile(c.m, finalUrl, slug, pages.length === 0 || it.depth === 0) : null; mark('mobile');
       if (mobile && mobile.raw && opts.assets !== false) { await saveRawAssets(mobile.raw, assets, fonts, { timeoutMs: 90000 }); mark('mobile-assets'); }
       const rec = {
@@ -277,14 +324,24 @@ export async function crawl(startUrl, opts, outDir) {
       await writeJSON(path.join(outDir, 'data', 'pages', slug + '.json'), rec, false);
       log.ok(`${slug}: ${raw.stats.nodes} узлов, ${sections.length} секций, ${raw.images.length} изобр., ${raw.svgs.length} SVG, hover ${probes.hover.length}${mobile ? ', моб. ✓' : ''} ${color.dim(((Date.now() - t1) / 1000).toFixed(1) + 's')}`);
       const prio = { header: 0, nav: 0, main: 1, footer: 2 };
-      return { slug, url: it.url, finalUrl, title: raw.meta.title, depth: it.depth, status, links: raw.links.map((l) => ({ href: l.href, prio: prio[l.area] ?? 1 })) };
+      const allLinks = raw.links.map((l) => ({ href: l.href, prio: prio[l.area] ?? 1, isNavigation: l.area === 'header' || l.area === 'nav' }));
+      // Also feed navigation dropdown links, mobile burger links, SPA pushState routes, and tab-triggered routes into crawl queue!
+      for (const dd of probes.dropdowns || []) {
+        for (const l of dd.links || []) if (l.href) allLinks.push({ href: l.href, prio: 0, isNavigation: true });
+      }
+      if (mobile && mobile.burger && Array.isArray(mobile.burger.links)) {
+        for (const l of mobile.burger.links) if (l.href) allLinks.push({ href: l.href, prio: 0, isNavigation: true });
+      }
+      for (const r of raw.spaRoutes || []) allLinks.push({ href: r, prio: 0, isNavigation: true });
+      for (const r of probes.discoveredRoutes || []) allLinks.push({ href: r, prio: 0, isNavigation: true });
+      return { slug, url: it.url, finalUrl, title: raw.meta.title, depth: it.depth, status, links: allLinks };
     } finally { await page.close().catch(() => {}); }
   }
 
   async function worker(wi) {
     const c = await ctxFor(wi);
     for (;;) {
-      if (pages.length + active >= opts.maxPages) return;
+      if (pages.length + active >= effectiveMaxPages) return;
       const it = pickNext();
       if (!it) { if (active === 0) return; await sleep(150); continue; }
       active++;
@@ -292,7 +349,7 @@ export async function crawl(startUrl, opts, outDir) {
         const rec = await processPage(it, c);
         if (rec) {
           pages.push(rec);
-          if (it.depth < opts.depth) for (const l of rec.links) enqueue(l.href, it.depth + 1, l.prio, rec.slug);
+          if (it.depth < opts.depth) for (const l of rec.links) enqueue(l.href, it.depth + 1, l.prio, rec.slug, { isNavigation: l.isNavigation });
         }
       } catch (e) {
         if (it.depth === 0) { active--; throw e; }
@@ -302,9 +359,37 @@ export async function crawl(startUrl, opts, outDir) {
       if (delay) await sleep(delay);
     }
   }
-  log.step(`Обход сайта ${origin} (глубина ${opts.depth}, максимум ${opts.maxPages} стр.)`);
+  log.step(`Обход сайта ${origin} (глубина ${opts.depth}, максимум ${effectiveMaxPages} стр.${opts.priorityOnly ? ', только приоритетные' : ''}${explicitPages.length ? `, задано вкладок: ${explicitPages.length}` : ''})`);
   let snapList = null;
   try {
+    // dry-run: inspect seed page + sitemap and return ranked route plan without downloading/building
+    if (opts.dryRun) {
+      const p = await ctxD.newPage();
+      try {
+        await p.goto(start, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
+        await ops.settle(p, 5000);
+        const found = await p.evaluate(() => {
+          const out = [];
+          for (const a of document.querySelectorAll('a[href]')) {
+            const area = a.closest('header,[role="banner"]') ? 'header' : a.closest('nav') ? 'nav' : a.closest('footer,[role="contentinfo"]') ? 'footer' : 'main';
+            try { out.push({ href: new URL(a.getAttribute('href'), location.href).href, area }); } catch {}
+          }
+          for (const el of document.querySelectorAll('[data-href], [data-url]')) {
+            const v = el.getAttribute('data-href') || el.getAttribute('data-url');
+            if (v) try { out.push({ href: new URL(v, location.href).href, area: 'nav' }); } catch {}
+          }
+          for (const r of (window.__sbRoutes ? window.__sbRoutes() : [])) out.push({ href: r, area: 'nav' });
+          return out;
+        });
+        const prio = { header: 0, nav: 0, main: 1, footer: 2 };
+        for (const l of found) enqueue(l.href, 1, prio[l.area] ?? 1, 'index', { isNavigation: l.area === 'header' || l.area === 'nav' });
+      } finally { await p.close().catch(() => {}); }
+      const ranked = [...candidates.values()]
+        .filter((c) => isEligibleCandidate(c, { maxDepth: opts.depth, priorityOnly: !!opts.priorityOnly }))
+        .sort(rankCrawlCandidates)
+        .slice(0, effectiveMaxPages);
+      return { dryRun: true, start, origin, sitemapCount, routes: ranked.map((c) => ({ url: c.url, path: new URL(c.url).pathname + new URL(c.url).search, depth: c.depth, nav: c.isNavigation, priority: c.sitemapPriority ?? null, source: c.from || 'seed' })), skipped };
+    }
     // first page alone (it discovers the navigation), then parallel workers
     const first = pickNext();
     if (!first) throw new Error('Стартовый URL не ведёт на страницу, доступную для обхода.');
@@ -313,7 +398,20 @@ export async function crawl(startUrl, opts, outDir) {
     try { rec = await processPage(first, await ctxFor(0)); } finally { active--; }
     if (!rec) throw new Error('Не удалось загрузить стартовую страницу: ' + (skipped.at(-1)?.reason || ''));
     pages.push(rec);
-    if (opts.depth > 0) for (const l of rec.links) enqueue(l.href, 1, l.prio, rec.slug);
+    if (opts.depth > 0) for (const l of rec.links) enqueue(l.href, 1, l.prio, rec.slug, { isNavigation: l.isNavigation });
+    // If --priority-only yielded zero non-seed candidates (site lacks <header>/<nav> and sitemap), promote clean depth-1 top-level paths
+    if (opts.priorityOnly && opts.depth > 0 && effectiveMaxPages > 1) {
+      const hasEligible = [...candidates.values()].some((c) => c.queued && isEligibleCandidate(c, { maxDepth: opts.depth, priorityOnly: true }));
+      if (!hasEligible) {
+        for (const c of candidates.values()) {
+          if (!c.queued || c.depth !== 1) continue;
+          try {
+            const segs = new URL(c.url).pathname.split('/').filter(Boolean);
+            if (segs.length === 1) c.isNavigation = true;
+          } catch {}
+        }
+      }
+    }
     await Promise.all(Array.from({ length: Math.max(1, opts.concurrency) }, (_, i) => worker(i)));
     // snapshots are finalized while the browser is still open (missing assets are fetched with its cookies)
     if (snaps && snaps.items.length) {
@@ -340,12 +438,13 @@ export async function crawl(startUrl, opts, outDir) {
   if (trackers.found.length || trackers.blocked.length) log.info(`Трекеры/виджеты (не попадут в клон): ${[...new Set([...trackers.found.map((t) => t.name), ...trackers.blocked.map((t) => t.name)])].slice(0, 8).join(', ')}`);
   const summary = {
     start, origin, startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0,
-    options: { depth: opts.depth, maxPages: opts.maxPages, perTemplate: opts.perTemplate, viewport: `${desk.width}x${desk.height}`, mobileViewport: opts.mobile ? `${mobV.width}x${mobV.height}` : null, robots: !!opts.robots },
+    options: { depth: opts.depth, maxPages: effectiveMaxPages, perTemplate: opts.perTemplate, priorityOnly: !!opts.priorityOnly, viewport: `${desk.width}x${desk.height}`, mobileViewport: opts.mobile ? `${mobV.width}x${mobV.height}` : null, robots: !!opts.robots },
     robots: robots ? { status: robots.status, rules: robots.rules, delay: robots.delay, sitemaps: robots.sitemaps, aiBlocked: robots.aiBlocked } : { ignored: true, aiBlocked: robotsInfo.aiBlocked }, sitemapCount,
     pages: pages.map(({ links, ...p }) => p), skipped: skipped.slice(0, 500), css: cssIndex,
     fonts: [...fonts.values()], assets: manifest,
     api: api ? { count: api.count, skipped: api.skipped, redaction: api.redaction, index: api.count ? 'data/api-mocks/index.json' : null } : null,
     trackers,
+    csp: cspFindings.length ? cspFindings : undefined,
     snapshots: snapList ? { count: snapList.length, dir: 'snapshots', items: snapList } : null,
   };
   await writeJSON(path.join(outDir, 'data', 'crawl.json'), summary);

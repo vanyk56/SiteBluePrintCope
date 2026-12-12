@@ -113,12 +113,26 @@ export function buildSite(data, opts = {}) {
     return { href: p + (u.hash || ''), internal: true, known: !!r };
   };
 
-  // ---- global (layout) sections: header/footer/banner repeated on most pages ----
+  // ---- global (layout) sections: header/footer/banner present at top-level on EVERY crawled page ----
+  // Root app/layout.tsx renders unconditionally on every route; promoting a Footer/AnnouncementBar that only appears
+  // on 2/3 pages would leak a phantom footer onto standalone auth/signup/app routes (e.g. /dashboard/sign-up).
+  // Sections on 2..N-1 pages are still deduplicated into one shared component via bySig and imported only where present.
   const sigOf = (s) => s.type + '|' + s.node.t + '|' + sha(norm(textOf(s.node, 6000)), 10);
-  const cnt = new Map();
-  for (const p of P) for (const s of p.sections) { s._sig = sigOf(s); if (GLOBAL_TYPES.has(s.type)) cnt.set(s._sig, (cnt.get(s._sig) || 0) + 1); }
-  const need = P.length > 1 ? Math.max(2, Math.ceil(P.length * 0.5)) : 1;
-  const globalSigs = new Set([...cnt].filter(([, c]) => c >= need).map(([k]) => k));
+  const pagesWithSig = new Map();
+  const topPagesWithSig = new Map();
+  for (const p of P) {
+    for (const s of p.sections) {
+      s._sig = sigOf(s);
+      if (!GLOBAL_TYPES.has(s.type)) continue;
+      if (!pagesWithSig.has(s._sig)) pagesWithSig.set(s._sig, new Set());
+      pagesWithSig.get(s._sig).add(p.slug);
+      if (!(s.wrap && s.wrap.length)) {
+        if (!topPagesWithSig.has(s._sig)) topPagesWithSig.set(s._sig, new Set());
+        topPagesWithSig.get(s._sig).add(p.slug);
+      }
+    }
+  }
+  const globalSigs = new Set([...topPagesWithSig].filter(([, set]) => set.size === P.length).map(([k]) => k));
 
   const used = new Set(['Page', 'RootLayout', 'Link', 'Image', ...icons.map((i) => i.name)]);
   const nameFor = (type, prefix) => { const base = BASE[type] || 'Section'; let n = base; if (used.has(n) && prefix) n = base.startsWith(prefix) ? base.replace(/Section$/, '') + 'PageSection' : prefix + base; const b = n; let i = 2; while (used.has(n)) n = b + i++; used.add(n); return n; };
@@ -152,26 +166,58 @@ export function buildSite(data, opts = {}) {
       mediaFor: (N, isMob) => { const m = ((isMob ? p.mob.raw.media : raw.media) || [])[N.m]; if (!m) return null; return { ...m, src: m.local || assetsBy.get(m.src) || m.src, poster: m.posterLocal || assetsBy.get(m.poster) || m.poster }; },
       linkFor,
       hoverFor: (D) => {
-        const sg = sigById.get(D.i);
-        const h = sg ? hoverBySig.get(sg) : null;
-        let d;
-        if (h && h.diff && Object.keys(h.diff).length) d = { ...h.diff };
-        else if (D.hv) {
-          // authored :hover rule (cards etc. are not mouse-probed): keep only values that differ from the base state
-          const S = D.s || {}; const E = p.eff.get(D.i) || {}; d = {};
+        const filterAuthored = (map) => {
+          if (!map) return null;
+          const S = D.s || {}; const E = p.eff.get(D.i) || {}; const out = {};
           const base = { color: E.color, bg: S['background-color'], shadow: S['box-shadow'], opacity: S.opacity, transform: S.transform };
-          for (const [k, v] of Object.entries(D.hv)) {
+          for (const [k, v] of Object.entries(map)) {
             if (v == null || v === '' || base[k] === v) continue;
             if (k === 'transform' && v === 'none' && !S.transform) continue;
             if (k === 'shadow' && v === 'none' && !S['box-shadow']) continue;
             if (k === 'opacity' && String(v) === '1' && (S.opacity === undefined || String(S.opacity) === '1')) continue;
-            if (k === 'decoration') { d.decoration = [null, v]; continue; }
-            d[k] = [null, k === 'shadow' ? colorsToHex(v) : v];
+            if (k === 'decoration') { out.decoration = [null, v]; continue; }
+            out[k] = [null, k === 'shadow' ? colorsToHex(v) : v];
           }
-        } else return '';
-        if (!(D.s && D.s['border-width'])) delete d.border;
-        if (d.bgi && String(d.bgi[1] || '').length > 400) delete d.bgi;
-        return Object.keys(d).length ? tw.hoverCls(d) : '';
+          if (!(D.s && D.s['border-width'])) delete out.border;
+          if (out.bgi && String(out.bgi[1] || '').length > 400) delete out.bgi;
+          return Object.keys(out).length ? out : null;
+        };
+        const sg = sigById.get(D.i);
+        const h = sg ? hoverBySig.get(sg) : null;
+        const chunks = [];
+        let d = null;
+        if (h && h.diff && Object.keys(h.diff).length) {
+          d = { ...h.diff };
+          if (!(D.s && D.s['border-width'])) delete d.border;
+          if (d.bgi && String(d.bgi[1] || '').length > 400) delete d.bgi;
+        } else if (D.hv) {
+          d = filterAuthored(D.hv);
+        }
+        if (d && Object.keys(d).length) chunks.push(tw.hoverCls(d));
+        // Ancestor hover (group-hover:*), focus-visible:*, and active:*
+        const stateFn = tw.stateCls || ((diff, v) => tw.hoverCls(diff).replace(/\bhover:/g, `${v}:`));
+        const gh = filterAuthored(D.ghv);
+        if (gh) chunks.push(stateFn(gh, 'group-hover'));
+        // Also wire probed child hover diffs (probeHover kids) when parent was probed
+        if (!gh) {
+          const par = p.parent.get(D.i);
+          const pSig = par ? sigById.get(par.i) : null;
+          const ph = pSig ? hoverBySig.get(pSig) : null;
+          if (ph && Array.isArray(ph.kids) && ph.kids.length && /^(svg|img|span|i)$/.test(D.t)) {
+            const pKids = (par.k || []).filter((x) => x && typeof x === 'object' && /^(svg|img|span|i)$/.test(x.t));
+            const idx = pKids.indexOf(D);
+            const kd = idx >= 0 ? ph.kids.find((x) => x.i === idx) : null;
+            if (kd && kd.d && Object.keys(kd.d).length) {
+              par.grp = 1;
+              chunks.push(stateFn(kd.d, 'group-hover'));
+            }
+          }
+        }
+        const fv = filterAuthored(D.fv);
+        if (fv) chunks.push(stateFn(fv, 'focus-visible'));
+        const ac = filterAuthored(D.ac);
+        if (ac) chunks.push(stateFn(ac, 'active'));
+        return chunks.filter(Boolean).join(' ');
       },
       hidden: { details: { get: (q) => detailsMap.get(norm(q)) }, expand: expandMap, dropdowns: (p.rec.probes && p.rec.probes.dropdowns) || [], burger, menu, dialogs: dialogMap, cart: !!cart },
     };
@@ -189,8 +235,15 @@ export function buildSite(data, opts = {}) {
       ctx.current = name;
       const r = sk.renderSection({ node: s.node, type: s.type, repeats: s.repeats, name });
       ctx.current = null;
-      // tabs / catalog filters / add-to-cart in data templates -> working client state
-      const enh = enhanceSection(sk.sectionFile(r), r, { tabGroups: (p.rec.probes && p.rec.probes.tabGroups) || [], lang: opts.lang || 'ru', catalogTools: opts.catalogTools === true, cart: !!cart });
+      // tabs / catalog filters / add-to-cart / active route nav in global header -> working client state
+      const enh = enhanceSection(sk.sectionFile(r), r, {
+        tabGroups: (p.rec.probes && p.rec.probes.tabGroups) || [],
+        lang: opts.lang || 'ru',
+        catalogTools: opts.catalogTools === true,
+        cart: !!cart,
+        isHeader: s.type === 'header' && (isGlobal || (pagesWithSig.get(s._sig)?.size || 0) >= 2),
+        knownRoutes: P.map((x) => x.route),
+      });
       r.features = enh.features; r.isClient = enh.client; r.client = [...new Set([...(r.client || []), ...enh.uses])].sort();
       const comp = {
         name, type: s.type, global: isGlobal, position: isGlobal ? (s.type === 'footer' ? 'bottom' : (firstContent < 0 || s.index < firstContent ? 'top' : 'bottom')) : null,
@@ -241,7 +294,19 @@ export function buildSite(data, opts = {}) {
     }
   }
   const keyframesUsed = new Set();
-  for (const c of components) for (const m of c.code.matchAll(/animate-\[([A-Za-z0-9_-]+?)(?:_|\])/g)) keyframesUsed.add(m[1]);
+  for (const c of components) {
+    for (const m of c.code.matchAll(/animate-\[([A-Za-z0-9_-]+?)(?:_|\])/g)) keyframesUsed.add(m[1]);
+    for (const m of c.code.matchAll(/\[animation:([^\]]+)\]/g)) {
+      for (const part of m[1].split(',')) {
+        const nm = part.trim().split('_')[0];
+        if (nm && !nm.startsWith('var(')) keyframesUsed.add(nm);
+      }
+    }
+  }
+  for (const a of tokens.animations || []) {
+    const nm = String(a.value || '').split(/\s+/)[0];
+    if (nm) keyframesUsed.add(nm);
+  }
   const usesCart = components.some((c) => /<(CartButton|AddToCart)\b/.test(c.code));
   return { origin, crawl, pages: P, home, tokens, bp, tw, icons, routes, components, globals, layoutWrap, layoutMain, cssInfo, keyframesUsed, linkFor, cssVars, cart: usesCart ? cart || {} : null };
 }

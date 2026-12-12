@@ -391,30 +391,49 @@ const SCROLL_REVEAL_TSX = `'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
 
+export type ScrollRevealPreset =
+  | 'fade-up'
+  | 'fade-down'
+  | 'fade-left'
+  | 'fade-right'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'blur-in'
+  | 'flip-up'
+  | 'fade-in';
+
 export interface AnimateOnScrollProps {
   children: React.ReactNode;
-  preset?: 'fade-up' | 'fade-down' | 'fade-left' | 'fade-right' | 'zoom-in' | 'fade-in';
+  preset?: ScrollRevealPreset;
   durationMs?: number;
   delayMs?: number;
+  distance?: number;
   easing?: string;
   once?: boolean;
   className?: string;
 }
 
-const INITIAL_TRANSFORM: Record<string, string> = {
-  'fade-up': 'translate3d(0, 28px, 0)',
-  'fade-down': 'translate3d(0, -28px, 0)',
-  'fade-left': 'translate3d(28px, 0, 0)',
-  'fade-right': 'translate3d(-28px, 0, 0)',
-  'zoom-in': 'scale(0.94)',
-  'fade-in': 'none',
-};
+function initialTransform(preset: ScrollRevealPreset, distance: number): string {
+  switch (preset) {
+    case 'fade-up': return \`translate3d(0, \${distance}px, 0)\`;
+    case 'fade-down': return \`translate3d(0, -\${distance}px, 0)\`;
+    case 'fade-left': return \`translate3d(\${distance}px, 0, 0)\`;
+    case 'fade-right': return \`translate3d(-\${distance}px, 0, 0)\`;
+    case 'zoom-in': return 'scale(0.94)';
+    case 'zoom-out': return 'scale(1.06)';
+    case 'flip-up': return 'perspective(800px) rotateX(12deg) translate3d(0, 16px, 0)';
+    case 'blur-in': return \`translate3d(0, \${Math.round(distance * 0.5)}px, 0)\`;
+    case 'fade-in':
+    default: return 'none';
+  }
+}
 
 export function AnimateOnScroll({
   children,
   preset = 'fade-up',
   durationMs = 600,
   delayMs = 0,
+  distance = 28,
   easing = 'cubic-bezier(0.16, 1, 0.3, 1)',
   once = true,
   className = '',
@@ -425,6 +444,10 @@ export function AnimateOnScroll({
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setVisible(true);
       return;
     }
@@ -450,20 +473,23 @@ export function AnimateOnScroll({
     };
   }, [once]);
 
-  const initTf = INITIAL_TRANSFORM[preset] || INITIAL_TRANSFORM['fade-up'];
+  const initTf = initialTransform(preset, distance);
+  const isBlur = preset === 'blur-in';
 
   return (
     <div
       ref={ref}
+      data-sb-reveal=""
       className={className}
       style={{
         opacity: visible ? 1 : 0,
         transform: visible ? 'none' : initTf,
-        transitionProperty: 'opacity, transform',
+        filter: isBlur ? (visible ? 'blur(0px)' : 'blur(8px)') : undefined,
+        transitionProperty: isBlur ? 'opacity, transform, filter' : 'opacity, transform',
         transitionDuration: \`\${durationMs}ms\`,
         transitionTimingFunction: easing,
         transitionDelay: delayMs ? \`\${delayMs}ms\` : undefined,
-        willChange: 'opacity, transform',
+        willChange: isBlur ? 'opacity, transform, filter' : 'opacity, transform',
       }}
     >
       {children}
@@ -616,53 +642,237 @@ const escRe = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // otherwise expand as $1 / $& patterns and corrupt the component
 const injectState = (code, stateLines) => code.replace(/(export function \w+\(\)\s*\{\n)/, (m) => m + stateLines.join('\n') + '\n');
 
+const normLbl = (s) => String(s || '').replace(/[\u00a0\s]+/g, ' ').trim().toLowerCase();
+
 export function enhanceSection(code, render, opts = {}) {
-  const { tabGroups = [], lang = 'ru', catalogTools = true, cart = false } = opts;
+  const { tabGroups = [], lang = 'ru', catalogTools = true, cart = false, isHeader = false, knownRoutes = [] } = opts;
   const data = (render && render.data) || [];
   let next = code;
   let client = false;
+  let needsPathname = false;
   const uses = new Set();
   const features = [];
 
-  // 1. Match tab data array against probed tabGroups
-  let matchedGroup = null;
-  let tabArr = null;
+  // 1. Match ALL tab data arrays in this component against probed tabGroups (supports multiple tablists per section, e.g. docs/playground!)
+  const labelOfRow = (r) => {
+    for (const k of ['label', 'title', 'text', 'description', 'name', 'heading', 'cta']) {
+      if (r && r[k] && String(r[k]).trim()) return String(r[k]).trim();
+    }
+    return '';
+  };
+  const usedGroups = new Set();
+  const matchedPairs = [];
+  const mixedPairs = [];
   for (const d of data) {
     if (!Array.isArray(d.rows) || d.rows.length < 2) continue;
-    const labels = d.rows.map((r) => String(r.label || r.title || r.text || '').trim());
+    const labels = d.rows.map(labelOfRow);
     if (labels.some((l) => !l)) continue;
-    const grp = tabGroups.find((g) => Array.isArray(g.labels) && g.labels.length === labels.length && g.labels.every((l, i) => l.trim() === labels[i]));
-    if (grp) { matchedGroup = grp; tabArr = d; break; }
+    const grp = tabGroups.find((g) => !usedGroups.has(g) && Array.isArray(g.labels) && g.labels.length === labels.length && g.labels.every((l, i) => normLbl(l) === normLbl(labels[i])));
+    if (grp) {
+      usedGroups.add(grp);
+      matchedPairs.push({ grp, arr: d });
+      continue;
+    }
+    // Mixed tablist: active tab emitted inline (different DOM structure, e.g. extra indicator) + remaining N-1 tabs in `.map()`
+    const mGrp = tabGroups.find((g) => {
+      if (usedGroups.has(g) || !Array.isArray(g.labels) || g.labels.length !== labels.length + 1) return false;
+      const items = g.items || [];
+      const aIdx = Math.max(0, items.findIndex((x) => x.active));
+      const rest = g.labels.filter((_, i) => i !== aIdx);
+      return rest.length === labels.length && rest.every((l, i) => normLbl(l) === normLbl(labels[i]));
+    });
+    if (mGrp) {
+      usedGroups.add(mGrp);
+      const aIdx = Math.max(0, (mGrp.items || []).findIndex((x) => x.active));
+      mixedPairs.push({ grp: mGrp, arr: d, activeIdx: aIdx });
+    }
+  }
+  let matchedGroup = matchedPairs[0]?.grp || null;
+  const tabArr = matchedPairs[0]?.arr || null;
+  // Helper to wire the N-th unwired role="tabpanel" in `src` for a given tabVar + panelVar
+  const wireTabPanel = (src, tabVar, panelVar, items) => {
+    if (!items.some((it) => it.panel)) return { src, used: 0 };
+    const panelParagraphs = items.map((it) => String(it.panel || '').split(/\n{2,}|\r?\n/).map((s) => s.trim()).filter(Boolean));
+    const maxSlots = Math.max(0, ...panelParagraphs.map((p) => p.length));
+    if (maxSlots <= 0) return { src, used: 0 };
+    let usedSlots = 0;
+    let done = false;
+    const out = src.replace(/role="tabpanel"[^>]*>([\s\S]*?)<\/div>/g, (full, inner) => {
+      if (done || /Panels\[tab/.test(inner)) return full;
+      let slotIdx = 0;
+      const replaced = inner.replace(/<(h[1-6]|p|div|span|li|code|pre)([^>]*)>([^<]+)<\/\1>/g, (m, tag, attrs) => {
+        if (slotIdx >= maxSlots) return m;
+        return `<${tag}${attrs}>{${panelVar}[${tabVar}][${slotIdx++}]}</${tag}>`;
+      });
+      if (slotIdx === 0) return full;
+      usedSlots = slotIdx;
+      done = true;
+      const overflow = maxSlots > slotIdx
+        ? `\n        {${panelVar}[${tabVar}].slice(${slotIdx}).map((line, k) => <p key={k} className="mt-2">{line}</p>)}`
+        : '';
+      return full.replace(inner, replaced + overflow);
+    });
+    return { src: out, used: usedSlots, panelParagraphs };
+  };
+
+  // Wire any additional tab arrays (2nd, 3rd, ... tablists in the same component) with their own tab2/tab3 state
+  let extraTabIdx = 1;
+  for (const { grp: eGrp, arr: eArr } of matchedPairs.slice(1)) {
+    const varIdx = ++extraTabIdx;
+    const tVar = `tab${varIdx}`;
+    const setTVar = `setTab${varIdx}`;
+    const eItems = eGrp.items || [];
+    const eActiveIdx = Math.max(0, eItems.findIndex((x) => x.active));
+    const eClassFields = (eArr.fields || []).filter((f) => /Class\d*$/.test(f)).map((f) => {
+      const vals = eArr.rows.map((r) => r[f]);
+      const activeCls = vals[eActiveIdx] || vals[0] || '';
+      const inactiveCls = vals.find((v, i) => i !== eActiveIdx && v !== activeCls) || activeCls;
+      return { f, activeCls, inactiveCls };
+    }).filter((x) => x.activeCls && x.inactiveCls && x.activeCls !== x.inactiveCls);
+    const openRe = new RegExp(`(\\{${eArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\(\\s*<(?:button|a|li)\\b[^>]*?)>`);
+    if (!openRe.test(next)) continue;
+    next = next.replace(openRe, (full) => {
+      let s = full;
+      s = s.replace(/aria-(?:selected|pressed)=\{item\.\w+\}/, `aria-selected={i === ${tVar}}`);
+      if (!/onClick=/.test(s)) s = s.replace(/key=\{i\}/, `key={i} onClick={() => ${setTVar}(i)}`);
+      return s;
+    });
+    const mapBlockRe = new RegExp(`(\\{${eArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\([\\s\\S]*?\\n\\s*\\)\\)\\})`);
+    if (eClassFields.length && mapBlockRe.test(next)) {
+      next = next.replace(mapBlockRe, (block) => {
+        let b = block;
+        for (const { f, activeCls, inactiveCls } of eClassFields) {
+          b = b.replaceAll(`\${item.${f}}`, () => `\${i === ${tVar} ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+          b = b.replaceAll(`className={item.${f}}`, () => `className={i === ${tVar} ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+        }
+        return b;
+      });
+    }
+    const stLines = [`  const [${tVar}, ${setTVar}] = useState(${eActiveIdx});`];
+    const wp = wireTabPanel(next, tVar, `${eArr.name}Panels`, eItems);
+    if (wp.used > 0) {
+      next = wp.src;
+      stLines.push(`  const ${eArr.name}Panels: string[][] = ${JSON.stringify(wp.panelParagraphs)};`);
+    }
+    next = injectState(next, stLines);
+    client = true;
+    features.push(`tabs: переключение «${eGrp.labels.join(' / ')}»`);
   }
 
   let tabCategoryExpr = null;
   let catByTitle = null;
 
-  if (matchedGroup && tabArr) {
+  // 1b. Inline (non-.map) tab buttons fallback (supports button, a, and Docusaurus <li role="tab">, plain or with nested icons/spans)
+  const findInlineTabEl = (src, label, fromIdx = 0) => {
+    const sub = src.slice(fromIdx);
+    const escaped = escRe(jsxText(label));
+    // Skip elements already wired with onClick=
+    const plainRe = new RegExp(`<(button|a|li)\\b((?:(?!onClick=)[^<>])*)>(\\s*${escaped}\\s*)</\\1>`);
+    const pm = plainRe.exec(sub);
+    if (pm) return { raw: pm[0], tag: pm[1], attrs: pm[2], inner: pm[3], index: fromIdx + pm.index };
+    const nestedRe = new RegExp(`<(button|a|li)\\b((?:(?!onClick=)[^<>])*)>((?:(?!<\\/?(?:button|a|li)\\b)[\\s\\S]){0,1200}?${escaped}(?:(?!<\\/?(?:button|a|li)\\b)[\\s\\S]){0,400}?)</\\1>`);
+    const nm = nestedRe.exec(sub);
+    if (nm) return { raw: nm[0], tag: nm[1], attrs: nm[2], inner: nm[3], index: fromIdx + nm.index };
+    return null;
+  };
+  const wireInlineGroup = (src, grp, tVar, setTVar) => {
+    const items = grp.items || [];
+    const activeIdx = Math.max(0, items.findIndex((x) => x.active));
+    const lbls = (grp.labels || []).map((l) => String(l || '').trim()).filter(Boolean);
+    if (lbls.length < 2 || lbls.length > 24) return null;
+    // Match labels in sequence so multiple identical tablists (e.g. 6x npm/yarn/pnpm) wire their own distinct elements!
+    const matchedEls = [];
+    let cursor = 0;
+    for (const l of lbls) {
+      const m = findInlineTabEl(src, l, cursor);
+      if (!m) return null;
+      const clsM = /\bclassName="([^"]*)"/.exec(m.attrs);
+      matchedEls.push({ raw: m.raw, tag: m.tag, attrs: m.attrs, inner: m.inner, cls: clsM ? clsM[1] : '', index: m.index });
+      cursor = m.index + m.raw.length;
+    }
+    // Sanity: tabs in one tablist should be reasonably close together (< 12KB apart)
+    if (matchedEls[matchedEls.length - 1].index - matchedEls[0].index > 12000) return null;
+    const activeCls = matchedEls[activeIdx]?.cls || '';
+    const inactiveCls = matchedEls.find((x, i) => i !== activeIdx && x.cls && x.cls !== activeCls)?.cls || activeCls;
+    // Replace from last to first by exact index so identical raw strings in later tablists aren't touched
+    let out = src;
+    for (let idx = matchedEls.length - 1; idx >= 0; idx--) {
+      const el = matchedEls[idx];
+      let attrs = el.attrs;
+      attrs = attrs.replace(/\s*aria-(?:selected|pressed)="[^"]*"/g, '');
+      if (activeCls && inactiveCls && activeCls !== inactiveCls && /\bclassName="[^"]*"/.test(attrs)) {
+        attrs = attrs.replace(/\bclassName="[^"]*"/, () => `className={${tVar} === ${idx} ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+      }
+      attrs += el.tag === 'a'
+        ? ` onClick={(e) => { e.preventDefault(); ${setTVar}(${idx}); }}`
+        : ` onClick={() => ${setTVar}(${idx})}`;
+      attrs += ` aria-selected={${tVar} === ${idx}}`;
+      const replacement = `<${el.tag}${attrs}>${el.inner}</${el.tag}>`;
+      out = out.slice(0, el.index) + replacement + out.slice(el.index + el.raw.length);
+    }
+    return { src: out, activeIdx };
+  };
+
+  let inlineTabGroup = null;
+  const remainingInlineGroups = [];
+  if (!matchedGroup && tabGroups.length) {
+    for (const grp of tabGroups) {
+      if (usedGroups.has(grp)) continue;
+      if (!inlineTabGroup) {
+        const res = wireInlineGroup(next, grp, 'tab', 'setTab');
+        if (res) {
+          next = res.src;
+          client = true;
+          inlineTabGroup = grp;
+          matchedGroup = grp;
+          usedGroups.add(grp);
+        }
+      } else {
+        remainingInlineGroups.push(grp);
+      }
+    }
+  } else if (tabGroups.length) {
+    for (const grp of tabGroups) if (!usedGroups.has(grp)) remainingInlineGroups.push(grp);
+  }
+
+  if (matchedGroup && (tabArr || inlineTabGroup)) {
     client = true;
     const items = matchedGroup.items || [];
     const activeIdx = Math.max(0, items.findIndex((x) => x.active));
-    const classField = (tabArr.fields || []).find((f) => /Class$/.test(f));
-    let activeCls = '', inactiveCls = '';
-    if (classField) {
-      const vals = tabArr.rows.map((r) => r[classField]);
-      activeCls = vals[activeIdx] || vals[0] || '';
-      inactiveCls = vals.find((v, i) => i !== activeIdx && v !== activeCls) || activeCls;
-    }
+    const panelPrefix = tabArr ? tabArr.name : 'tab';
 
-    // Replace tab button rendering with interactive onClick & aria-selected={i === tab}
-    next = next.replace(
-      new RegExp(`(\\{${tabArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\(\\s*<(?:button|a)\\b[^>]*?)>`),
-      (full) => {
-        let s = full;
-        s = s.replace(/aria-(?:selected|pressed)=\{item\.\w+\}/, 'aria-selected={i === tab}');
-        if (!/onClick=/.test(s)) s = s.replace(/key=\{i\}/, 'key={i} onClick={() => setTab(i)}');
-        if (classField && activeCls && inactiveCls && activeCls !== inactiveCls) {
-          s = s.replace(`\${item.${classField}}`, () => `\${i === tab ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+    if (tabArr) {
+      // Collect ALL *Class fields that differ between active and inactive tab rows (including nested icon/ring/text classes!)
+      const classFields = (tabArr.fields || []).filter((f) => /Class\d*$/.test(f)).map((f) => {
+        const vals = tabArr.rows.map((r) => r[f]);
+        const activeCls = vals[activeIdx] || vals[0] || '';
+        const inactiveCls = vals.find((v, i) => i !== activeIdx && v !== activeCls) || activeCls;
+        return { f, activeCls, inactiveCls };
+      }).filter((x) => x.activeCls && x.inactiveCls && x.activeCls !== x.inactiveCls);
+
+      // Replace tab button rendering with interactive onClick & aria-selected={i === tab} (supports button, a, and Docusaurus <li role="tab">)
+      next = next.replace(
+        new RegExp(`(\\{${tabArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\(\\s*<(?:button|a|li)\\b[^>]*?)>`),
+        (full) => {
+          let s = full;
+          s = s.replace(/aria-(?:selected|pressed)=\{item\.\w+\}/, 'aria-selected={i === tab}');
+          if (!/onClick=/.test(s)) s = s.replace(/key=\{i\}/, 'key={i} onClick={() => setTab(i)}');
+          return s;
         }
-        return s;
+      );
+      // Toggle every active/inactive *Class field inside the tabArr.map(...) block
+      const mapBlockRe = new RegExp(`(\\{${tabArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\([\\s\\S]*?\\n\\s*\\)\\)\\})`);
+      if (classFields.length && mapBlockRe.test(next)) {
+        next = next.replace(mapBlockRe, (block) => {
+          let b = block;
+          for (const { f, activeCls, inactiveCls } of classFields) {
+            b = b.replaceAll(`\${item.${f}}`, () => `\${i === tab ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+            b = b.replaceAll(`className={item.${f}}`, () => `className={i === tab ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+          }
+          return b;
+        });
       }
-    );
+    }
 
     // Check if there is a catalog grid array whose titles match the tabGroup's heads
     const allHeads = new Set(items.flatMap((it) => it.heads || []));
@@ -744,22 +954,14 @@ export function enhanceSection(code, render, opts = {}) {
       next = injectState(next, stateLines);
       features.push(`catalog: фильтр «${matchedGroup.labels.join(' / ')}»${catalogTools ? ', поиск, сортировка' : ''}`);
     } else if (items.some((it) => it.panel)) {
-      // Tab panel text switching mode
-      const panelParagraphs = items.map((it) => String(it.panel || '').split(/\n{2,}|\r?\n/).map((s) => s.trim()).filter(Boolean));
-      const maxSlots = Math.max(0, ...panelParagraphs.map((p) => p.length));
-      if (maxSlots > 0) {
-        const panelVar = `${tabArr.name}Panels`;
-        next = next.replace(/role="tabpanel"[^>]*>([\s\S]*?)<\/div>/, (full, inner) => {
-          let slotIdx = 0;
-          const replaced = inner.replace(/<(h[1-6]|p|div|span)([^>]*)>([^<]+)<\/\1>/g, (m, tag, attrs, txt) => {
-            if (slotIdx >= maxSlots) return m;
-            return `<${tag}${attrs}>{${panelVar}[tab][${slotIdx++}]}</${tag}>`;
-          });
-          return full.replace(inner, replaced);
-        });
+      // Tab panel text switching mode (supports overflow lines and <code>/<pre> slots)
+      const panelVar = `${panelPrefix}Panels`;
+      const wp = wireTabPanel(next, 'tab', panelVar, items);
+      if (wp.used > 0) {
+        next = wp.src;
         const stateLines = [
           `  const [tab, setTab] = useState(${activeIdx});`,
-          `  const ${panelVar}: string[][] = ${JSON.stringify(panelParagraphs)};`,
+          `  const ${panelVar}: string[][] = ${JSON.stringify(wp.panelParagraphs)};`,
         ];
         next = injectState(next, stateLines);
         features.push(`tabs: переключение панелей «${matchedGroup.labels.join(' / ')}»`);
@@ -773,15 +975,23 @@ export function enhanceSection(code, render, opts = {}) {
       const perTab = items.map((it) => (it.active ? baseLines : lines(it.added)));
       const slotRe = (txt) => new RegExp(`(<(h[1-6]|p|div|span|li|td|dd|dt|blockquote|figcaption)\\b[^<>]*>)${escRe(jsxText(txt))}(</\\2>)`, 'g');
       const usable = baseLines.length > 0 && baseLines.length <= 40
-        && perTab.every((p) => p.length > 0 && p.length <= baseLines.length)
+        && perTab.every((p) => p.length > 0)
         && baseLines.every((l) => (next.match(slotRe(l)) || []).length === 1);
       if (usable) {
-        const panelVar = `${tabArr.name}Panels`;
+        const panelVar = `${panelPrefix}Panels`;
         const short = perTab.some((p) => p.length < baseLines.length);
+        const hasExtra = perTab.some((p) => p.length > baseLines.length);
         baseLines.forEach((l, k) => {
-          next = next.replace(slotRe(l), (m, open, tag, close) => (short && k > 0
-            ? `{${panelVar}[tab][${k}] ? ${open}{${panelVar}[tab][${k}]}${close} : null}`
-            : `${open}{${panelVar}[tab][${k}]}${close}`));
+          const isLast = k === baseLines.length - 1;
+          next = next.replace(slotRe(l), (m, open, tag, close) => {
+            const baseExpr = short && k > 0
+              ? `{${panelVar}[tab][${k}] ? ${open}{${panelVar}[tab][${k}]}${close} : null}`
+              : `${open}{${panelVar}[tab][${k}]}${close}`;
+            if (isLast && hasExtra) {
+              return `${baseExpr}\n        {${panelVar}[tab].slice(${baseLines.length}).map((line, idx) => <p key={idx} className="mt-2">{line}</p>)}`;
+            }
+            return baseExpr;
+          });
         });
         const stateLines = [
           `  const [tab, setTab] = useState(${activeIdx});`,
@@ -796,6 +1006,123 @@ export function enhanceSection(code, render, opts = {}) {
     if (/\bsetTab\(|\btab\b\s*[?=\]]/.test(next) && !/const \[tab, setTab\]/.test(next)) {
       next = injectState(next, [`  const [tab, setTab] = useState(${activeIdx});`]);
       features.push(`tabs: подсветка активной вкладки «${matchedGroup.labels.join(' / ')}» (содержимое вкладок — в блюпринте, §7)`);
+    }
+  }
+
+  // Wire any remaining inline tablists in this component (e.g., 2nd..6th npm/yarn/pnpm code tabs in docs)
+  for (const eGrp of remainingInlineGroups) {
+    const varIdx = ++extraTabIdx;
+    const tVar = `tab${varIdx}`;
+    const setTVar = `setTab${varIdx}`;
+    const res = wireInlineGroup(next, eGrp, tVar, setTVar);
+    if (!res) continue;
+    next = res.src;
+    const eItems = eGrp.items || [];
+    const stLines = [`  const [${tVar}, ${setTVar}] = useState(${res.activeIdx});`];
+    const wp = wireTabPanel(next, tVar, `${tVar}Panels`, eItems);
+    if (wp.used > 0) {
+      next = wp.src;
+      stLines.push(`  const ${tVar}Panels: string[][] = ${JSON.stringify(wp.panelParagraphs)};`);
+    }
+    next = injectState(next, stLines);
+    client = true;
+    features.push(`tabs: переключение «${eGrp.labels.join(' / ')}»`);
+  }
+
+  // Wire mixed tablists (1 inline active tab + N-1 inactive tabs inside .map(), e.g. Resend's 13-SDK switcher)
+  for (const { grp: mGrp, arr: mArr, activeIdx: mActiveIdx } of mixedPairs) {
+    const activeLbl = String((mGrp.labels || [])[mActiveIdx] || '').trim();
+    if (!activeLbl) continue;
+    const inlineEl = findInlineTabEl(next, activeLbl);
+    const openRe = new RegExp(`(\\{${mArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\(\\s*<(?:button|a|li)\\b[^>]*?)>`);
+    if (!inlineEl || !openRe.test(next)) continue;
+    const usePrimary = !matchedGroup && !/const \[tab, setTab\]/.test(next);
+    const varIdx = usePrimary ? 1 : ++extraTabIdx;
+    const tVar = usePrimary ? 'tab' : `tab${varIdx}`;
+    const setTVar = usePrimary ? 'setTab' : `setTab${varIdx}`;
+    const idxExpr = mActiveIdx === 0 ? 'i + 1' : `(i >= ${mActiveIdx} ? i + 1 : i)`;
+    const activeClsM = /\bclassName="([^"]*)"/.exec(inlineEl.attrs);
+    const mapOpenM = openRe.exec(next);
+    const mapClsM = mapOpenM ? /\bclassName="([^"]*)"/.exec(mapOpenM[1]) : null;
+    const activeCls = activeClsM ? activeClsM[1] : '';
+    const inactiveCls = mapClsM ? mapClsM[1] : '';
+    // Wire inline active tab button
+    let inAttrs = inlineEl.attrs.replace(/\s*aria-(?:selected|pressed)="[^"]*"/g, '');
+    if (activeCls && inactiveCls && activeCls !== inactiveCls && /\bclassName="[^"]*"/.test(inAttrs)) {
+      inAttrs = inAttrs.replace(/\bclassName="[^"]*"/, () => `className={${tVar} === ${mActiveIdx} ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+    }
+    inAttrs += inlineEl.tag === 'a'
+      ? ` onClick={(e) => { e.preventDefault(); ${setTVar}(${mActiveIdx}); }}`
+      : ` onClick={() => ${setTVar}(${mActiveIdx})}`;
+    inAttrs += ` aria-selected={${tVar} === ${mActiveIdx}}`;
+    const inRep = `<${inlineEl.tag}${inAttrs}>${inlineEl.inner}</${inlineEl.tag}>`;
+    next = next.slice(0, inlineEl.index) + inRep + next.slice(inlineEl.index + inlineEl.raw.length);
+    // Wire the remaining N-1 .map() tabs
+    next = next.replace(openRe, (full) => {
+      let s = full;
+      s = s.replace(/aria-(?:selected|pressed)=(?:"[^"]*"|\{item\.\w+\})/, `aria-selected={${tVar} === ${idxExpr}}`);
+      if (activeCls && inactiveCls && activeCls !== inactiveCls && /\bclassName="[^"]*"/.test(s)) {
+        s = s.replace(/\bclassName="[^"]*"/, () => `className={${tVar} === ${idxExpr} ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+      }
+      if (!/onClick=/.test(s)) s = s.replace(/key=\{i\}/, `key={i} onClick={() => ${setTVar}(${idxExpr})}`);
+      return s;
+    });
+    const stLines = [`  const [${tVar}, ${setTVar}] = useState(${mActiveIdx});`];
+    const wp = wireTabPanel(next, tVar, `${mArr.name}Panels`, mGrp.items || []);
+    if (wp.used > 0) {
+      next = wp.src;
+      stLines.push(`  const ${mArr.name}Panels: string[][] = ${JSON.stringify(wp.panelParagraphs)};`);
+    }
+    next = injectState(next, stLines);
+    client = true;
+    if (usePrimary) matchedGroup = mGrp;
+    features.push(`tabs: переключение «${mGrp.labels.join(' / ')}»`);
+  }
+
+  // 1c. Active route highlighting in global Header navigation when site has multiple cloned pages
+  if (isHeader && Array.isArray(knownRoutes) && knownRoutes.length >= 2) {
+    const routeSet = new Set(knownRoutes.map((r) => String(r || '').replace(/\/+$/, '') || '/'));
+    let activeNavDone = false;
+    const navArr = data.find((d) => Array.isArray(d.rows) && d.rows.length >= 2 && (d.fields || []).includes('href') && (d.fields || []).some((f) => /Class$/.test(f)));
+    if (navArr) {
+      const classField = navArr.fields.find((f) => /Class$/.test(f));
+      const vals = navArr.rows.map((r) => r[classField]);
+      const uniq = [...new Set(vals.filter(Boolean))];
+      const linkMapRe = new RegExp(`(\\{${navArr.name}\\.map\\(\\(item,\\s*i\\)\\s*=>\\s*\\(\\s*<Link\\b[^>]*?)>`);
+      if (uniq.length === 2) {
+        const cnt = new Map(); vals.forEach((v) => cnt.set(v, (cnt.get(v) || 0) + 1));
+        const activeCls = uniq.find((v) => cnt.get(v) === 1);
+        const inactiveCls = uniq.find((v) => v !== activeCls);
+        if (activeCls && inactiveCls && linkMapRe.test(next) && next.includes(`\${item.${classField}}`)) {
+          next = next.replace(linkMapRe, (full) => {
+            let s = full.replace(`\${item.${classField}}`, () => `\${pathname === item.href ? ${jsEsc(activeCls)} : ${jsEsc(inactiveCls)}}`);
+            if (!/aria-current=/.test(s)) s = s.replace(/key=\{i\}/, 'key={i} aria-current={pathname === item.href ? "page" : undefined}');
+            return s;
+          });
+          activeNavDone = true;
+        }
+      }
+      if (!activeNavDone && linkMapRe.test(next) && navArr.rows.some((r) => routeSet.has(String(r.href || '').replace(/\/+$/, '') || '/'))) {
+        next = next.replace(linkMapRe, (full) => (/aria-current=/.test(full) ? full : full.replace(/key=\{i\}/, 'key={i} aria-current={pathname === item.href ? "page" : undefined}')));
+        activeNavDone = true;
+      }
+    }
+    if (!activeNavDone) {
+      // Inline <Link href="/route" ...> inside shared Header pointing to cloned subpages (pixel-safe aria-current)
+      let wiredLinks = 0;
+      next = next.replace(/<Link\b([^<>]*?\bhref="(\/[^"#?]*)"[^<>]*)>/g, (full, attrs, href) => {
+        const norm = href.replace(/\/+$/, '') || '/';
+        if (norm === '/' || !routeSet.has(norm) || /aria-current=/.test(attrs)) return full;
+        wiredLinks++;
+        return `<Link${attrs} aria-current={pathname === ${jsEsc(href)} ? "page" : undefined}>`;
+      });
+      if (wiredLinks > 0) activeNavDone = true;
+    }
+    if (activeNavDone) {
+      next = injectState(next, [`  const pathname = usePathname();`]);
+      client = true;
+      needsPathname = true;
+      features.push('nav: динамическая подсветка активной страницы (usePathname)');
     }
   }
 
@@ -822,7 +1149,8 @@ export function enhanceSection(code, render, opts = {}) {
   if (client) {
     next = next.replace(/^\/\/ Интерактив \([^\n]*\n\n?/m, '');
     if (tabCategoryExpr) next = mergeModuleImport(next, '@/lib/catalog', ['filterCatalog', 'type SortMode']);
-    next = mergeModuleImport(next, 'react', ['useState']);
+    if (/useState\(/.test(next)) next = mergeModuleImport(next, 'react', ['useState']);
+    if (needsPathname) next = mergeModuleImport(next, 'next/navigation', ['usePathname']);
   }
   if (uses.has('AddToCart')) {
     next = mergeModuleImport(next, '@/components/interactive/Cart', ['AddToCart']);

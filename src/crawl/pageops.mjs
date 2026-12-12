@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDir, sleep, limiter } from '../util.mjs';
 import { log } from '../log.mjs';
+import { decodePng, cropRows } from '../capture/png.mjs';
 import { forceLazyInPage, autoScrollInPage, finishAnimationsInPage, waitAssetsInPage, freezeMotionInPage, unfreezeMotionInPage } from '../inpage/prepare.mjs';
 
 export async function settle(page, ms = 8000) { try { await page.waitForLoadState('networkidle', { timeout: ms }); } catch {} }
@@ -31,7 +32,15 @@ export async function forceLazy(page) { try { return await page.evaluate(forceLa
 // Scrolls the page in steps (waits for images loading near the viewport) and back to the top; scroll-reveal content
 // that the page hides again after it left the viewport gets its revealed state back. → { steps, revealed, restored }
 export async function autoScroll(page, { maxSteps = 90, budgetMs = 25000, reveal = true } = {}) {
-  try { return await page.evaluate(autoScrollInPage, { maxSteps, budgetMs, reveal }); } catch { return null; }
+  try {
+    let timer;
+    const res = await Promise.race([
+      page.evaluate(autoScrollInPage, { maxSteps, budgetMs, reveal }),
+      new Promise((r) => { timer = setTimeout(() => r(null), budgetMs + 10000); }),
+    ]);
+    clearTimeout(timer);
+    return res;
+  } catch { return null; }
 }
 
 // Finite CSS transitions / animations (scroll-reveal, entrance effects) jump to their end state, so styles are captured
@@ -58,16 +67,42 @@ export async function fullScreenshot(page, file, docH, maxH = 16000) {
   }
 }
 
-export async function sectionShots(page, sections, dir, slugBase) {
+export async function sectionShots(page, sections, dir, slugBase, { fullFile = null, budgetMs = 20000 } = {}) {
   await ensureDir(dir);
+  const t0 = Date.now();
   const vp = page.viewportSize(); const out = [];
+  // Crop directly from the already-captured full-page screenshot when available:
+  // avoids N full-page Chromium re-rasterizations (which can take 20-30s EACH on GPU-heavy sites!).
+  let fullImg = null;
+  let dpr = 1;
+  if (fullFile) {
+    try {
+      const buf = await fsp.readFile(fullFile);
+      fullImg = await decodePng(buf);
+      if (fullImg && vp && vp.width > 0) dpr = fullImg.width / vp.width;
+    } catch {}
+  }
   for (const s of sections) {
+    if (Date.now() - t0 > budgetMs) break;
     const [x, y, w, h] = s.node.r;
     if (h < 8 || w < 8) continue;
     const name = `${String(s.index + 1).padStart(2, '0')}-${s.type}.png`;
     const file = path.join(dir, name);
+    const y0 = Math.max(0, y);
+    const clipH = Math.min(h, 5000);
+    if (fullImg) {
+      if (y0 * dpr >= fullImg.height - 2) continue;
+      try {
+        const cropped = await cropRows(fullImg, y0 * dpr, clipH * dpr);
+        if (cropped) {
+          await fsp.writeFile(file, cropped);
+          out.push({ index: s.index, type: s.type, file });
+        }
+      } catch (e) { log.debug('section crop failed', slugBase, s.index, e.message); }
+      continue;
+    }
     try {
-      await page.screenshot({ path: file, fullPage: true, animations: 'disabled', timeout: 30000, clip: { x: 0, y: Math.max(0, y), width: vp.width, height: Math.min(h, 5000) } });
+      await page.screenshot({ path: file, fullPage: true, animations: 'disabled', timeout: 8000, clip: { x: 0, y: y0, width: vp.width, height: clipH } });
       out.push({ index: s.index, type: s.type, file });
     } catch (e) { log.debug('section shot failed', slugBase, s.index, e.message); }
   }
@@ -143,9 +178,11 @@ export async function probeHover(page, interactive, { max = 36, budgetMs = 15000
     if (Date.now() - t0 > budgetMs) break;
     if (skip) skip.add(it.sig);
     try {
+      const loc = page.locator(`[data-sb-id="${it.id}"]`).first();
+      if (!(await loc.isVisible().catch(() => false))) continue;
       const before = await page.evaluate((id) => window.__sb && window.__sb.hoverState(id), it.id);
       if (!before) continue;
-      await page.locator(`[data-sb-id="${it.id}"]`).first().hover({ timeout: 1200, force: true });
+      await loc.hover({ timeout: 700, force: true });
       await sleep(70);
       const after = await page.evaluate((id) => window.__sb.hoverState(id), it.id);
       const self = diffState(before.self, after.self);
@@ -208,43 +245,83 @@ export async function probeDropdowns(page, dir, slug, { max = 10 } = {}) {
   return out;
 }
 
-async function guardedClick(page, id, startUrl) {
-  await page.locator(`[data-sb-id="${id}"]`).first().click({ timeout: 1500, force: true });
+async function guardedClick(page, id, startUrl, discoveredRoutes = null) {
+  const loc = page.locator(`[data-sb-id="${id}"]`).first();
+  if (!(await loc.isVisible().catch(() => false))) return 'skip';
+  try {
+    await loc.click({ timeout: 700, force: true });
+  } catch {
+    // Sticky header / off-viewport / animated wrapper blocked Playwright pointer click — fall back to DOM click
+    const ok = await page.evaluate((i) => {
+      const el = document.querySelector(`[data-sb-id="${i}"]`);
+      if (!el || !el.isConnected) return false;
+      try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); el.click(); return true; } catch { return false; }
+    }, id).catch(() => false);
+    if (!ok) return 'skip';
+  }
   await sleep(220);
-  if (page.url().split('#')[0] !== startUrl.split('#')[0]) { try { await page.goBack({ timeout: 15000 }); } catch {} return false; }
+  const now = page.url();
+  if (now.split('#')[0] !== startUrl.split('#')[0]) {
+    if (discoveredRoutes && /^https?:/i.test(now) && !discoveredRoutes.includes(now)) discoveredRoutes.push(now);
+    try { await page.goBack({ timeout: 15000 }); await sleep(200); } catch {}
+    return false;
+  }
   return true;
 }
 
 export async function probeInteractions(page, interactive, { budgetMs = 25000 } = {}) {
-  const t0 = Date.now(); const res = { tabs: [], tabGroups: [], expand: [], details: [] };
+  const t0 = Date.now(); const res = { tabs: [], tabGroups: [], expand: [], details: [], discoveredRoutes: [] };
   const startUrl = page.url();
   page.on('popup', (p) => p.close().catch(() => {}));
-  // tab groups (role="tab" and rows of buttons with one active): click each tab and diff the main area.
-  // Content tabs -> the text that appears; filters (category tabs over a grid) -> which item headings stay visible.
+  // tab groups (role="tab", Webflow/Radix tabs, and rows of buttons with one active): click each tab and diff the main area.
+  // Content tabs -> the text/structure that appears; filters -> which item headings stay visible; SPA nav tabs -> discoveredRoutes.
   const groups = new Map();
   for (const t of interactive.filter((x) => x.kind === 'tab')) { const g = t.group || 'g0'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(t); }
   let gn = 0;
   for (const [g, tabs] of groups) {
-    if (++gn > 6 || Date.now() - t0 > budgetMs) break;
+    if (++gn > 8 || Date.now() - t0 > budgetMs) break;
     const ids = tabs.map((t) => t.id);
-    const region = () => page.evaluate((ids) => window.__sb.region(ids), ids).catch(() => null);
+    const region = () => page.evaluate((ids) => window.__sb && window.__sb.region ? window.__sb.region(ids) : null, ids).catch(() => null);
     const base = await region();
     if (!base) continue;
     const baseSet = new Set(base.lines);
     const active = tabs.find((t) => t.active) || tabs[0];
     const rec = { group: g, labels: tabs.map((t) => t.text), active: active.text, heuristic: !!active.heur, baseHeads: base.heads.slice(0, 300), items: [] };
+    let navigatedAway = false;
     for (const t of tabs.slice(0, 16)) {
       if (Date.now() - t0 > budgetMs) break;
       try {
-        if (t !== active) { if (!(await guardedClick(page, t.id, startUrl))) return res; await sleep(260); }
-        const p = await page.evaluate((id) => window.__sb.tabPanel(id), t.id).catch(() => null);
+        if (t !== active) {
+          const clk = await guardedClick(page, t.id, startUrl, res.discoveredRoutes);
+          if (clk === 'skip') continue;
+          if (clk === false) { navigatedAway = true; break; }
+          await sleep(260);
+        }
+        const p = await page.evaluate((id) => window.__sb && window.__sb.tabPanel ? window.__sb.tabPanel(id) : null, t.id).catch(() => null);
         const snap = t === active ? base : await region();
         if (!snap) continue;
         const now = new Set(snap.lines);
         const added = snap.lines.filter((l) => !baseSet.has(l));
         const gone = base.lines.filter((l) => !now.has(l)); const removed = gone.length;
-        rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 4000) : '', added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
+        rec.items.push({
+          id: t.id,
+          label: (p && p.label) || t.text,
+          active: t === active,
+          panel: p && p.text ? p.text.slice(0, 5000) : '',
+          panelImages: p && Array.isArray(p.images) ? p.images : undefined,
+          added: added.join('\n').slice(0, 5000),
+          addedLines: added.length,
+          removed,
+          removedText: gone.join('\n').slice(0, 5000),
+          heads: snap.heads.slice(0, 300),
+        });
       } catch (e) { log.debug('tab', t.id, String(e.message).split('\n')[0]); }
+    }
+    if (navigatedAway) {
+      // Check if SPA routes were recorded by history hooks too
+      const extra = await page.evaluate(() => (window.__sbRoutes ? window.__sbRoutes() : [])).catch(() => []);
+      for (const r of extra) if (!res.discoveredRoutes.includes(r)) res.discoveredRoutes.push(r);
+      return res;
     }
     if (active) { try { await page.locator(`[data-sb-id="${active.id}"]`).first().click({ timeout: 1500, force: true }); await sleep(200); } catch {} }
     if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);
@@ -253,7 +330,9 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
   for (const x of interactive.filter((i) => i.kind === 'expand' && i.expanded === 'false').slice(0, 24)) {
     if (Date.now() - t0 > budgetMs) break;
     try {
-      if (!(await guardedClick(page, x.id, startUrl))) return res;
+      const clk = await guardedClick(page, x.id, startUrl, res.discoveredRoutes);
+      if (clk === 'skip') continue;
+      if (clk === false) return res;
       await sleep(150);
       const r = await page.evaluate((id) => window.__sb.expandedText(id), x.id);
       if (r && r.text) res.expand.push({ id: x.id, area: x.area, label: r.label || x.text, text: r.text });
@@ -261,6 +340,10 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
   }
   // <details>
   try { res.details = await page.evaluate(() => window.__sb.openDetails()); } catch {}
+  try {
+    const spa = await page.evaluate(() => (window.__sbRoutes ? window.__sbRoutes() : []));
+    for (const r of spa) if (!res.discoveredRoutes.includes(r)) res.discoveredRoutes.push(r);
+  } catch {}
   return res;
 }
 
@@ -285,7 +368,9 @@ export async function probeDialogs(page, interactive, dir, slug, { max = 8, budg
       const before = await page.evaluate(() => window.__sb.overlays()).catch(() => null);
       if (!before) break;
       const was = new Set(before.map((o) => o.id));
-      if (!(await guardedClick(page, it.id, startUrl))) break; // navigated away: in-page helpers are gone
+      const clk = await guardedClick(page, it.id, startUrl);
+      if (clk === 'skip') continue;
+      if (clk === false) break; // navigated away: in-page helpers are gone
       await sleep(450);
       const after = await page.evaluate(() => window.__sb.overlays()).catch(() => []);
       const fresh = after.filter((o) => !was.has(o.id));

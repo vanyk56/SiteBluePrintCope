@@ -420,5 +420,18 @@ export async function writeBlueprint(site, outDir, { llm = null, llmInfo = {}, p
   }
   const { colorMap, shadowMap, fontMap, ...tokens } = t;
   await writeJSON(path.join(outDir, 'data', 'design-tokens.json'), { ...tokens, tailwind: { colorMap, shadowMap, fontMap, breakpoint: site.bp } });
+  const animInventory = {
+    smoothScroll: !!t.smoothScroll,
+    animations: t.animations || [],
+    transitions: t.transitions || [],
+    keyframes: Object.keys(t.keyframes || {}),
+    cssProperties: t.cssProperties || [],
+    pages: site.pages.map((p) => ({
+      route: p.route,
+      webAnimations: ((p.raw.animations && p.raw.animations.webAnimations) || []).slice(0, 50),
+      scrollReveals: ((p.raw.animations && p.raw.animations.scrollReveals) || []).slice(0, 50),
+    })),
+  };
+  await writeJSON(path.join(outDir, 'data', 'animations.json'), animInventory);
   return { file, chars: md.length, mode, pageFiles };
 }

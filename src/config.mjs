@@ -41,10 +41,11 @@ export const DEFAULTS = {
   llm: true, lang: 'ru', verbose: false, locale: '', zip: true,
   // v2: API sniffer, snapshots, plugins, self-healing build + visual regression, extension server
   api: true, redact: true, maxMocks: 250, snapshot: true, blockTrackers: true, catalogTools: false,
+  priorityOnly: false, pages: '', allowUrl: '', blockUrl: '', dryRun: false,
   verify: true, visual: true, healIterations: 4, deps: 'shared', threshold: 0.1, minSimilarity: 0.85,
   port: 3005, host: '127.0.0.1', maxUploadMb: 300, offline: false, visualHeal: true,
 };
-const BOOL = new Set(['mobile', 'hover', 'interactions', 'robots', 'subdomains', 'sitemap', 'cookies', 'headful', 'llm', 'verbose', 'help', 'assets', 'ignoreRobots', 'version', 'html', 'zip', 'api', 'redact', 'snapshot', 'blockTrackers', 'verify', 'visual', 'visualHeal', 'build', 'catalogTools', 'strict', 'offline', 'keepIncoming', 'interactive']);
+const BOOL = new Set(['mobile', 'hover', 'interactions', 'robots', 'subdomains', 'sitemap', 'cookies', 'headful', 'llm', 'verbose', 'help', 'assets', 'ignoreRobots', 'version', 'html', 'zip', 'api', 'redact', 'snapshot', 'blockTrackers', 'verify', 'visual', 'visualHeal', 'build', 'catalogTools', 'strict', 'offline', 'keepIncoming', 'interactive', 'priorityOnly', 'dryRun']);
 const NUM = new Set(['depth', 'maxPages', 'perTemplate', 'concurrency', 'delay', 'timeout', 'maxNodes', 'maxAssets', 'maxAssetMb', 'maxImages', 'maxMocks', 'healIterations', 'threshold', 'minSimilarity', 'failUnder', 'port', 'assetRetries', 'assetConcurrency', 'maxUploadMb']);
 const ALIASES = { d: 'depth', p: 'maxPages', o: 'out', m: 'model', h: 'help', v: 'verbose', i: 'interactive' };
 
@@ -130,6 +131,11 @@ site-blueprint 2 — сайт (URL или захват расширения) →
 Обход:
   -d, --depth <n>          глубина обхода ссылок (по умолч. 2)
   -p, --max-pages <n>      максимум страниц (15)
+  --pages /,/about,...     явный список вкладок/маршрутов сайта для клонирования (через запятую)
+  --priority-only          обходить только главную, навигацию (header/nav) и приоритетные страницы sitemap
+  --allow-url <glob,…>     обходить только URL, подходящие под glob-маску (напр. "*/docs/*")
+  --block-url <glob,…>     пропускать URL по glob-маске (напр. "*/blog/*,*/tag/*")
+  --dry-run                только найти вкладки/маршруты сайта и вывести список без клонирования
   --per-template <n>       сколько страниц одного шаблона брать, напр. /blog/* (2)
   --concurrency <n>        параллельных страниц (2)
   --viewport 1440x900      десктоп-вьюпорт; --mobile-viewport 390x844

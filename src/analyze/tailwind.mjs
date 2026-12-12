@@ -81,8 +81,9 @@ function gridPair(kind, v) {
 function gridSpan(kind, v) {
   let m = /span (\d+)/.exec(v); if (m) return `${kind}-span-${m[1]}`;
   if (/^1 \/ -1$/.test(v)) return `${kind}-span-full`;
-  m = /^(-?\d+) \/ (-?\d+)$/.exec(v); if (m) return `${kind}-start-${m[1]} ${kind}-end-${m[2]}`;
-  m = /^(-?\d+) \/ auto$/.exec(v); if (m) return `${kind}-start-${m[1]}`;
+  const line = (pos, n) => (+n < 0 ? `-${kind}-${pos}-${-n}` : `${kind}-${pos}-${n}`);
+  m = /^(-?\d+) \/ (-?\d+)$/.exec(v); if (m) return `${line('start', m[1])} ${line('end', m[2])}`;
+  m = /^(-?\d+) \/ auto$/.exec(v); if (m) return line('start', m[1]);
   return `[grid-${kind === 'col' ? 'column' : 'row'}:${arb(v)}]`;
 }
 function flexCls(s) {
@@ -253,7 +254,8 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
       else if (natOk && !au.includes('h')) { if (au.includes('w') || !(n._nw >= s.w - 1) || !full) g.w = wCls(); g.h = 'h-auto'; } // downscaled below the container width (width attr / CSS) → explicit width
       else {
         if (s.w !== undefined) g.w = wCls();
-        if (s.h !== undefined && !(g.w || '').startsWith('size-')) g.h = hCls();
+        const stretchRow = g.rowSpan === 'row-span-full' && !au.includes('h') && !s.hv && !PREFLIGHT_MEDIA.test(t);
+        if (s.h !== undefined && !(g.w || '').startsWith('size-') && !stretchRow) g.h = hCls();
       }
     }
     const len = (v) => (typeof v === 'number' ? `[${fmt(v)}px]` : `[${arb(v)}]`);
@@ -304,6 +306,10 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     if (s.overflow && !(UA_OVERFLOW.has(t) && /^(clip|hidden)$/.test(s.overflow))) { const [ox, oy] = s.overflow.split(' '); g.overflow = !oy ? `overflow-${ox}` : `overflow-x-${ox} overflow-y-${oy}`; }
     if (s['line-clamp']) { g.clamp = `line-clamp-${s['line-clamp']}`; if (/^(-webkit-(inline-)?box|flow-root|block)$/.test(s.display || '')) delete g.display; if (g.overflow === 'overflow-hidden') delete g.overflow; }
     if (s.transform && !/transform|translate|rotate|scale/.test(anim)) g.transform = transformCls(s.transform);
+    if (s['transform-origin']) {
+      const ORIGIN = { '50% 50%': 'origin-center', '50% 0%': 'origin-top', '100% 0%': 'origin-top-right', '100% 50%': 'origin-right', '100% 100%': 'origin-bottom-right', '50% 100%': 'origin-bottom', '0% 100%': 'origin-bottom-left', '0% 50%': 'origin-left', '0% 0%': 'origin-top-left' };
+      g.origin = ORIGIN[s['transform-origin']] || `origin-[${arb(s['transform-origin'])}]`;
+    }
     if (s.filter) g.filter = filterCls(s.filter);
     if (s['backdrop-filter']) g.backdrop = filterCls(s['backdrop-filter'], 'backdrop-');
     if (s['mix-blend-mode']) g.blend = `mix-blend-${s['mix-blend-mode']}`;
@@ -329,7 +335,47 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
       const dl = (delay || '').split(',')[0].trim(); const dms = Math.round(parseFloat(dl) * (dl.endsWith('ms') ? 1 : 1000)); if (dms) out.push(`delay-[${dms}ms]`);
       g.transition = out.join(' ');
     }
-    if (s.animation) { const [name, dur, tf, cnt] = s.animation.split(' | '); g.animation = `animate-[${arb([name, dur, (tf || '').replace(/\s+/g, ''), cnt].filter(Boolean).join(' '))}]`; }
+    if (s.animation) {
+      const splitList = (v) => String(v || '').split(/,\s*(?![^()]*\))/).map((x) => x.trim());
+      const parts = s.animation.split(' | ');
+      const names = splitList(parts[0]);
+      const durs = splitList(parts[1]);
+      const tfs = splitList(parts[2]);
+      const cnts = splitList(parts[3]);
+      const dels = splitList(parts[4]);
+      const dirs = splitList(parts[5]);
+      const fills = splitList(parts[6]);
+      const plays = splitList(parts[7]);
+      const animItems = [];
+      for (let i = 0; i < names.length; i++) {
+        const nm = names[i];
+        if (!nm || nm === 'none') continue;
+        const dur = durs[i % durs.length] || '1s';
+        const tf = (tfs[i % tfs.length] || 'ease').replace(/\s+/g, '');
+        const del = dels[i % dels.length] || '';
+        const cnt = cnts[i % cnts.length] || '';
+        const dir = dirs[i % dirs.length] || '';
+        const fill = fills[i % fills.length] || '';
+        const play = plays[i % plays.length] || '';
+        const spec = [
+          nm,
+          dur,
+          tf,
+          del && del !== '0s' && del !== '0ms' ? del : '',
+          cnt && cnt !== '1' ? cnt : '',
+          dir && dir !== 'normal' ? dir : '',
+          fill && fill !== 'none' ? fill : '',
+          play && play !== 'running' ? play : '',
+        ].filter(Boolean).join(' ');
+        animItems.push(spec);
+      }
+      if (animItems.length === 1) {
+        g.animation = `animate-[${arb(animItems[0])}]`;
+      } else if (animItems.length > 1) {
+        const fullAnim = animItems.join(', ');
+        g.animation = vars && isDirty(fullAnim) ? `[animation:var(${vars.add('anim', fullAnim)})]` : `[animation:${arb(fullAnim)}]`;
+      }
+    }
     if (n.sr) g.sr = 'sr-only';
     if (n.pb) g.before = pseudoCls('before', n.pb);
     if (n.pa) g.after = pseudoCls('after', n.pa);
@@ -386,7 +432,7 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     if (p.order !== undefined) out.push(p.order < 0 ? `-order-${-p.order}` : `order-${p.order}`);
     if (p.z !== undefined && !Number.isNaN(p.z)) out.push(`z-[${p.z}]`);
     if (p.blend) out.push(`mix-blend-${p.blend}`);
-    if (p.mask) out.push(`[mask-image:${arb(p.mask)}]`);
+    if (p.mask) out.push(vars && isDirty(p.mask) ? `[mask-image:var(${vars.add('mask', p.mask)})]` : `[mask-image:${arb(p.mask)}]`);
     if (p.radius !== undefined) out.push(typeof p.radius === 'number' ? (p.radius >= 999 ? 'rounded-full' : `rounded-[${fmt(p.radius)}px]`) : `rounded-[${arb(p.radius)}]`);
     if (p.shadow) out.push(`shadow-[${arb(p.shadow)}]`);
     if (p.opacity !== undefined) out.push(`opacity-[${p.opacity}]`);
@@ -407,16 +453,21 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     return out.join(' ').split(/\s+/).filter(Boolean).map((c) => `${prefix}:${c}`).join(' ');
   }
   function defaultDisplay(n) { const t = n.t; if (['img', 'svg', 'video', 'canvas', 'iframe'].includes(t)) return 'block'; if (['span', 'a', 'b', 'strong', 'i', 'em', 'small', 'label', 'code'].includes(t)) return 'inline'; if (['button', 'input', 'select', 'textarea'].includes(t)) return 'inline-block'; if (t === 'li') return 'list-item'; return 'block'; }
-  function hoverCls(diff) {
+  function stateCls(diff, variant = 'hover') {
     const out = [];
     for (const [k, [, to]] of Object.entries(diff)) {
       if (k === 'color') out.push(col('text', to)); else if (k === 'bg') out.push(col('bg', to)); else if (k === 'border') out.push(col('border', to));
       else if (k === 'shadow') out.push(!to || to === 'none' ? 'shadow-none' : shadowMap[to] ? `shadow-${shadowMap[to]}` : `shadow-[${arb(to)}]`); else if (k === 'opacity') out.push(`opacity-[${to}]`);
       else if (k === 'transform') out.push(to ? transformCls(to) : 'transform-none'); else if (k === 'decoration') out.push(to.includes('underline') ? 'underline' : 'no-underline');
       else if (k === 'filter') out.push(to ? filterCls(to) : 'filter-none'); else if (k === 'bgi') out.push(to ? bgImg(to) : 'bg-none');
-      else if (k === 'scale' && to) out.push(`scale-[${to.split(' ')[0]}]`); else if (k === 'translate' && to) out.push(`translate-[${arb(to)}]`);
+      else if (k === 'scale' && to && to !== 'none') out.push(`scale-[${to.split(' ')[0]}]`); else if (k === 'translate' && to && to !== 'none') out.push(`translate-[${arb(to)}]`);
+      else if (k === 'rotate' && to && to !== 'none') out.push(`rotate-[${arb(to)}]`);
+      else if (k === 'radius' && to) out.push(`rounded-[${arb(to)}]`);
+      else if (k === 'outline' && to && to !== 'none') out.push(`[outline:${arb(to)}]`);
+      else if (k === 'tracking' && to && to !== 'normal') out.push(`tracking-[${arb(to)}]`);
     }
-    return out.join(' ').split(/\s+/).filter(Boolean).map((c) => `hover:${c}`).join(' ');
+    return out.join(' ').split(/\s+/).filter(Boolean).map((c) => `${variant}:${c}`).join(' ');
   }
-  return { groups, inheritedGroups, INH, val, RESET, defaultDisplay, hoverCls, col };
+  const hoverCls = (diff) => stateCls(diff, 'hover');
+  return { groups, inheritedGroups, INH, val, RESET, defaultDisplay, hoverCls, stateCls, col };
 }

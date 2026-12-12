@@ -44,19 +44,85 @@ export async function loadRobots(request, origin) {
   } catch (e) { return { ...parseRobots(''), status: 'error' }; }
 }
 
-const decodeXml = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
-export async function sitemapUrls(request, candidates, limit = 200) {
-  const out = []; const queue = [...new Set(candidates)]; let fetched = 0;
-  while (queue.length && fetched < 6 && out.length < limit) {
-    const u = queue.shift(); fetched++;
+const decodeXml = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#39;/g, "'");
+const stripCdata = (s) => s.replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, '$1').trim();
+
+/** Parse a sitemap XML (<urlset> or <sitemapindex>) into { urls: [{ url, priority }], sitemaps: string[], isIndex }. */
+export function parseSitemapXml(text) {
+  const xml = String(text || '');
+  const isIndex = /<sitemapindex[\s>]/i.test(xml);
+  const sitemaps = [];
+  const urls = [];
+  if (isIndex) {
+    for (const block of xml.matchAll(/<sitemap\b[^>]*>([\s\S]*?)<\/sitemap>/gi)) {
+      const m = /<loc\b[^>]*>\s*([\s\S]*?)\s*<\/loc>/i.exec(block[1]);
+      if (m) sitemaps.push(decodeXml(stripCdata(m[1])));
+    }
+  }
+  if (/<urlset[\s>]/i.test(xml) || !isIndex) {
+    for (const block of xml.matchAll(/<url\b[^>]*>([\s\S]*?)<\/url>/gi)) {
+      const m = /<loc\b[^>]*>\s*([\s\S]*?)\s*<\/loc>/i.exec(block[1]);
+      if (!m) continue;
+      const pm = /<priority\b[^>]*>\s*([\d.]+)\s*<\/priority>/i.exec(block[1]);
+      const p = pm ? Number(pm[1]) : 0.5;
+      urls.push({ url: decodeXml(stripCdata(m[1])), priority: Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0.5 });
+    }
+    if (!urls.length && !isIndex) {
+      for (const m of xml.matchAll(/<loc\b[^>]*>\s*([\s\S]*?)\s*<\/loc>/gi)) {
+        urls.push({ url: decodeXml(stripCdata(m[1])), priority: 0.5 });
+      }
+    }
+  }
+  return { urls, sitemaps: [...new Set(sitemaps)], isIndex };
+}
+
+/**
+ * Discover sitemap URLs with multi-probe fallback (/sitemap.xml, /sitemap-0.xml, /sitemap_index.xml),
+ * sitemap-index recursion (up to 25 docs), tombstone skipping, and <priority> extraction.
+ * Returns { entries: [{ url, priority }], urls: string[] } or string[] when legacy mode is not needed.
+ */
+export async function sitemapEntries(request, candidates, limit = 500, { maxDocs = 25 } = {}) {
+  const seenDocs = new Set();
+  const queue = [];
+  const pushDoc = (u) => { if (u && !seenDocs.has(u)) { seenDocs.add(u); queue.push(u); } };
+  for (const c of candidates || []) pushDoc(c);
+  // Add standard fallback probes based on origin of first candidate
+  try {
+    const first = candidates && candidates[0] ? new URL(candidates[0]).origin : null;
+    if (first) {
+      pushDoc(`${first}/sitemap.xml`);
+      pushDoc(`${first}/sitemap-0.xml`);
+      pushDoc(`${first}/sitemap_index.xml`);
+    }
+  } catch {}
+  const byUrl = new Map();
+  let fetched = 0;
+  while (queue.length && fetched < maxDocs && byUrl.size < limit) {
+    const u = queue.shift();
     if (/\.gz($|\?)/i.test(u)) continue;
+    fetched++;
     try {
       const r = await request.get(u, { timeout: 15000, maxRedirects: 3 });
       if (!r.ok()) continue;
       const text = await r.text();
-      const locs = [...text.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)\s*(?:\]\]>)?\s*<\/loc>/gi)].map((m) => decodeXml(m[1]));
-      if (/<sitemapindex/i.test(text)) queue.push(...locs.slice(0, 5)); else out.push(...locs);
+      const parsed = parseSitemapXml(text);
+      if (parsed.isIndex) {
+        for (const child of parsed.sitemaps.slice(0, maxDocs)) pushDoc(child);
+        continue;
+      }
+      // Tombstone 200 with 0 URLs — continue probing sibling paths (/sitemap-0.xml, etc.)
+      if (!parsed.urls.length) continue;
+      for (const entry of parsed.urls) {
+        const cur = byUrl.get(entry.url);
+        if (!cur || entry.priority > cur.priority) byUrl.set(entry.url, entry);
+        if (byUrl.size >= limit) break;
+      }
     } catch {}
   }
-  return out.slice(0, limit);
+  return [...byUrl.values()].sort((a, b) => b.priority - a.priority);
+}
+
+export async function sitemapUrls(request, candidates, limit = 200) {
+  const entries = await sitemapEntries(request, candidates, limit);
+  return entries.map((e) => e.url).slice(0, limit);
 }

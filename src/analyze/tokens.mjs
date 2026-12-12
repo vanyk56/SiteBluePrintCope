@@ -20,10 +20,12 @@ function roleOf(n, parentTag, e) {
 
 export function buildTokens(pages, cssInfo) {
   const text = new Map(), bg = new Map(), border = new Map(), btnBg = new Map(), link = new Map(), grads = new Map();
-  const fam = new Map(), famStack = new Map(), sizes = new Map(), weights = new Map(), radii = new Map(), shadows = new Map(), spacing = new Map(), maxW = new Map(), trans = new Map(), secPad = new Map();
+  const fam = new Map(), famStack = new Map(), sizes = new Map(), weights = new Map(), radii = new Map(), shadows = new Map(), spacing = new Map(), maxW = new Map(), trans = new Map(), anims = new Map(), secPad = new Map();
   const roleStyles = new Map(); const onBg = new Map();
   const pageBgs = new Map();
+  let smoothScroll = false;
   for (const p of pages) {
+    if (p.raw.animations && p.raw.animations.smoothScroll) smoothScroll = true;
     inc(pageBgs, p.raw.pageBg, 1);
     const eff = p.eff;
     const areaOf = new Map();
@@ -56,6 +58,14 @@ export function buildTokens(pages, cssInfo) {
       if (s.margin) { const [mt, mr, mb, ml] = s.margin; for (const v of [mt, mb]) if (v > 0 && v < 400) inc(spacing, v, 1); if (!(mr === ml && mr > 40)) for (const v of [mr, ml]) if (v > 0 && v < 400) inc(spacing, v, 1); }
       if (typeof s['max-width'] === 'number' && s['max-width'] >= 480 && s['max-width'] <= 2400) inc(maxW, s['max-width'], 1);
       if (s.transition) { const v = fmtTransition(s.transition, { withProps: false }); if (v) inc(trans, v, 1); }
+      if (s.animation) {
+        const firstPart = (x) => String(x || '').split(/,\s*(?![^()]*\))/)[0].trim();
+        const [nm, dur, tf, cnt, dl, dir, fill] = s.animation.split(' | ').map(firstPart);
+        if (nm && nm !== 'none') {
+          const val = [nm, dur || '1s', tf || 'ease', dl && dl !== '0s' && dl !== '0ms' ? dl : '', cnt && cnt !== '1' ? cnt : '', dir && dir !== 'normal' ? dir : '', fill && fill !== 'none' ? fill : ''].filter(Boolean).join(' ');
+          inc(anims, val, 1);
+        }
+      }
     });
     for (const sec of p.sections) { const pd = sec.node.s && sec.node.s.padding; if (pd && pd[0] >= 24) inc(secPad, pd[0] + '/' + pd[2], 1); }
   }
@@ -131,7 +141,16 @@ export function buildTokens(pages, cssInfo) {
   const shadowList = sortedEntries(shadows).slice(0, 6).map(([value, count]) => ({ value, count })).sort((a, b) => blurOf(a.value) - blurOf(b.value)).map((s, i) => ({ ...s, name: SHADOW_NAMES[i] }));
   const shadowMap = Object.fromEntries(shadowList.map((s) => [s.value, s.name]));
   const containers = sortedEntries(maxW).slice(0, 6).map(([px, count]) => ({ px: +px, count }));
-  const transitions = sortedEntries(trans).slice(0, 6).map(([value, count]) => ({ value, count }));
+  const transitions = sortedEntries(trans).slice(0, 8).map(([value, count]) => ({ value, count }));
+  const animNames = new Set();
+  const animations = sortedEntries(anims).slice(0, 16).map(([value, count]) => {
+    const rawName = value.split(/\s+/)[0] || 'anim';
+    let name = kebab(rawName, 32);
+    let idx = 2;
+    while (animNames.has(name)) name = kebab(rawName, 28) + '-' + idx++;
+    animNames.add(name);
+    return { name, value, count };
+  });
   const gradients = sortedEntries(grads).slice(0, 8).map(([value, count]) => ({ value, count }));
   const sectionPadding = sortedEntries(secPad).slice(0, 5).map(([value, count]) => ({ value, count }));
   // Font tokens for tailwind: sans = body, heading = heading
@@ -140,8 +159,8 @@ export function buildTokens(pages, cssInfo) {
   if (fonts.mono) fontMap[fonts.mono] = 'mono';
   return {
     pageBg, colors, colorMap, roles, fonts, fontMap, typeScale, fontSizes, fontWeights, spacing: spacingInfo, radii: radiiList,
-    shadows: shadowList, shadowMap, containers, transitions, gradients, sectionPadding,
-    breakpoints: cssInfo.breakpoints, keyframes: cssInfo.keyframes, fontFaces: cssInfo.fontFaces, googleFonts: cssInfo.googleFonts,
+    shadows: shadowList, shadowMap, containers, transitions, animations, gradients, sectionPadding, smoothScroll,
+    breakpoints: cssInfo.breakpoints, keyframes: cssInfo.keyframes, cssProperties: cssInfo.cssProperties || [], fontFaces: cssInfo.fontFaces, googleFonts: cssInfo.googleFonts,
   };
 }
 

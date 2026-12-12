@@ -15,7 +15,7 @@
     const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'dfn', 'em', 'i', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'label', 'font']);
     const REPLACED = new Set(['img', 'svg', 'video', 'canvas', 'audio', 'iframe', 'embed', 'object']);
     const INH = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-shadow', '-webkit-text-fill-color', 'cursor'];
-    const IX_SEL = 'a[href],button,[role="button"],[role="tab"],input[type="submit"],input[type="button"],summary,[aria-expanded]';
+    const IX_SEL = 'a[href],button,[role="button"],[role="tab"],[data-tab],[data-w-tab],.w-tab-link,[data-radix-collection-item],input[type="submit"],input[type="button"],summary,[aria-expanded]';
   
     // ---------- colors ----------
     const colorCache = new Map(); let cctx = null;
@@ -239,8 +239,18 @@
         const tdc = toHex(cs.textDecorationColor); if (tdc !== toHex(cs.color)) s['text-decoration-color'] = tdc;
         if (cs.textUnderlineOffset && cs.textUnderlineOffset !== 'auto') s['underline-offset'] = cs.textUnderlineOffset;
       }
-      if (cs.transitionDuration && !/^0s(\s*,\s*0s)*$/.test(cs.transitionDuration)) s.transition = [cs.transitionProperty, cs.transitionDuration, cs.transitionTimingFunction, cs.transitionDelay].join(' | ').slice(0, 300);
-      if (cs.animationName && cs.animationName !== 'none') s.animation = [cs.animationName, cs.animationDuration, cs.animationTimingFunction, cs.animationIterationCount, cs.animationDelay].join(' | ').slice(0, 200);
+      if (cs.transitionDuration && !/^0s(\s*,\s*0s)*$/.test(cs.transitionDuration)) s.transition = [cs.transitionProperty, cs.transitionDuration, cs.transitionTimingFunction, cs.transitionDelay].join(' | ').slice(0, 400);
+      if (cs.animationName && cs.animationName !== 'none') s.animation = [cs.animationName, cs.animationDuration, cs.animationTimingFunction, cs.animationIterationCount, cs.animationDelay, cs.animationDirection, cs.animationFillMode, cs.animationPlayState].join(' | ').slice(0, 400);
+      if ((cs.transform !== 'none' || (cs.animationName && cs.animationName !== 'none') || s.transition) && cs.transformOrigin) {
+        const to = cs.transformOrigin.trim().split(/\s+/);
+        if (to.length >= 2 && r.width > 1 && r.height > 1) {
+          const ox = parseFloat(to[0]), oy = parseFloat(to[1]);
+          if (Number.isFinite(ox) && Number.isFinite(oy) && (Math.abs(ox - r.width / 2) > 1.5 || Math.abs(oy - r.height / 2) > 1.5)) {
+            const rx = Math.round((ox / r.width) * 100), ry = Math.round((oy / r.height) * 100);
+            s['transform-origin'] = `${rx}% ${ry}%`;
+          }
+        }
+      }
       if (cs.outlineStyle !== 'none' && pxn(cs.outlineWidth) > 0) s.outline = cs.outlineWidth + ' ' + cs.outlineStyle + ' ' + toHex(cs.outlineColor);
       const leaf = !el.firstElementChild && !(el.textContent || '').trim();
       if (REPLACED.has(t) || leaf || cs.position === 'absolute' || cs.position === 'fixed' || t === 'input' || t === 'select' || t === 'textarea' || t === 'hr') { s.w = r1(r.width); s.h = r1(r.height); }
@@ -466,7 +476,8 @@
       node.ix = 1;
       el.setAttribute('data-sb-id', String(node.i));
       const role = el.getAttribute('role');
-      const kind = role === 'tab' ? 'tab' : t === 'summary' ? 'summary' : el.hasAttribute('aria-expanded') ? 'expand' : (t === 'a' ? 'link' : 'button');
+      const isTabAttr = role === 'tab' || el.hasAttribute('data-tab') || el.hasAttribute('data-w-tab') || (el.classList && el.classList.contains('w-tab-link'));
+      const kind = isTabAttr ? 'tab' : t === 'summary' ? 'summary' : el.hasAttribute('aria-expanded') ? 'expand' : (t === 'a' ? 'link' : 'button');
       const area = el.closest('header,[role="banner"]') ? 'header' : el.closest('nav') ? 'nav' : el.closest('footer,[role="contentinfo"]') ? 'footer' : 'main';
       const text = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
       // signature = "looks & hovers the same": tag, own classes, nearest classed ancestor, area and base colours
@@ -538,6 +549,8 @@
           preset,
           durationMs: Number.isFinite(durAttr) ? durAttr : ((revInfo && revInfo.durationMs) || 650),
           delayMs: Number.isFinite(delAttr) ? delAttr : ((revInfo && revInfo.delayMs) || 0),
+          ...(revInfo && revInfo.easing ? { easing: revInfo.easing } : {}),
+          ...(revInfo && revInfo.distance ? { distance: revInfo.distance } : {}),
         };
       }
       if (Object.keys(s).length) node.s = s;
@@ -590,18 +603,45 @@
       const STATE = /:(hover|focus|focus-visible|focus-within|active|visited|checked|disabled|enabled|target|placeholder-shown|autofill|invalid|valid|empty|indeterminate|default)\b|::|:-(webkit|moz|ms)-/;
       const SIZE_P = { width: 'w', 'inline-size': 'w', height: 'h', 'block-size': 'h' };
       const INS_P = { top: 't', right: 'r', bottom: 'b', left: 'l', 'inset-block-start': 't', 'inset-block-end': 'b', 'inset-inline-start': 'l', 'inset-inline-end': 'r' };
-      // authored :hover rules (cards and other non-link elements are not mouse-probed)
-      const HOVER_P = { color: ['color', 'color'], 'background-color': ['bg', 'backgroundColor'], 'box-shadow': ['shadow', 'boxShadow'], transform: ['transform', 'transform'], opacity: ['opacity', 'opacity'], 'border-top-color': ['border', 'borderTopColor'], 'text-decoration-line': ['decoration', 'textDecorationLine'], filter: ['filter', 'filter'] };
+      // authored :hover / :focus-visible / :active / ancestor:hover rules (cards, buttons, child icons)
+      const HOVER_P = {
+        color: ['color', 'color'],
+        'background-color': ['bg', 'backgroundColor'],
+        'box-shadow': ['shadow', 'boxShadow'],
+        transform: ['transform', 'transform'],
+        scale: ['scale', 'scale'],
+        translate: ['translate', 'translate'],
+        rotate: ['rotate', 'rotate'],
+        opacity: ['opacity', 'opacity'],
+        'border-top-color': ['border', 'borderTopColor'],
+        'border-color': ['border', 'borderTopColor'],
+        'border-radius': ['radius', 'borderTopLeftRadius'],
+        'text-decoration-line': ['decoration', 'textDecorationLine'],
+        filter: ['filter', 'filter'],
+        outline: ['outline', 'outline'],
+        'letter-spacing': ['tracking', 'letterSpacing'],
+        'background-image': ['bgi', 'backgroundImage'],
+      };
       let hvProbe = null;
+      const hvCache = new Map();
       const hoverVal = (el, prop, v) => {
         let out = v;
-        for (let g = 0; g < 5 && /var\(/.test(out); g++) out = out.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (m0, name, fb) => getComputedStyle(el).getPropertyValue(name).trim() || (fb || '').trim());
+        if (out.includes('var(')) {
+          const ecs = getComputedStyle(el);
+          for (let g = 0; g < 5 && out.includes('var('); g++) out = out.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (m0, name, fb) => ecs.getPropertyValue(name).trim() || (fb || '').trim());
+        }
+        const ck = prop + '|' + out;
+        if (hvCache.has(ck)) return hvCache.get(ck);
         if (!hvProbe) { hvProbe = document.createElement('i'); hvProbe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;display:block;width:10px;height:10px'; document.body.appendChild(hvProbe); }
         const js = HOVER_P[prop][1];
         hvProbe.style[js] = ''; hvProbe.style[js] = out;
-        if (!hvProbe.style[js]) return null;
-        const cv = getComputedStyle(hvProbe)[js];
-        return /color/i.test(js) ? toHex(cv) : cv;
+        let res = null;
+        if (hvProbe.style[js]) {
+          const cv = getComputedStyle(hvProbe)[js];
+          res = /color/i.test(js) ? toHex(cv) : cv;
+        }
+        if (hvCache.size < 4000) hvCache.set(ck, res);
+        return res;
       };
       const PG = (p) => {
         if (p === 'display' || p === 'visibility') return 'display';
@@ -659,15 +699,64 @@
           try {
             if (rule.type === 1) {
               const st = rule.style; if (!st || !st.length) continue;
-              if (active && (rule.selectorText || '').includes(':hover')) {
+              const selRaw = rule.selectorText || '';
+              if (active && (selRaw.includes(':hover') || selRaw.includes(':focus-visible') || selRaw.includes(':active'))) {
                 const decl = {};
                 for (let i = 0; i < st.length; i++) { const p = st[i]; if (HOVER_P[p] && !(p in decl)) decl[p] = st.getPropertyValue(p).trim(); }
-                if (Object.keys(decl).length) for (const part of splitSel(rule.selectorText)) {
-                  const ix = part.lastIndexOf(':hover'); if (ix < 0 || /[\s>+~]/.test(part.slice(ix + 6))) continue; // hover on an ancestor -> skip
-                  const base = part.replace(/:hover/g, '').trim() || '*'; if (STATE.test(base)) continue;
-                  let els = []; try { els = document.querySelectorAll(base); } catch (e) {}
-                  let k = 0;
-                  for (const el of els) { if (k++ > 200) break; const n = elNode.get(el); if (!n) continue; const h = n._hv || (n._hv = {}); for (const [p, v] of Object.entries(decl)) { const val = hoverVal(el, p, v); if (val != null) h[HOVER_P[p][0]] = val; } }
+                const declEntries = Object.entries(decl);
+                if (declEntries.length) for (const part of splitSel(selRaw)) {
+                  if (Date.now() - T0 > BUDGET) { ruleStats.capped = true; return; }
+                  const hvIx = part.lastIndexOf(':hover');
+                  if (hvIx >= 0) {
+                    const after = part.slice(hvIx + 6).trim();
+                    if (!after) {
+                      const base = part.slice(0, hvIx).trim();
+                      if (base && base !== '*' && !STATE.test(base) && !base.includes('&')) {
+                        let els = []; try { els = document.querySelectorAll(base); } catch (e) {}
+                        let k = 0;
+                        for (const el of els) { if (k++ > 120 || Date.now() - T0 > BUDGET) break; const n = elNode.get(el); if (!n) continue; const h = n._hv || (n._hv = {}); for (const [p, v] of declEntries) { const val = hoverVal(el, p, v); if (val != null) h[HOVER_P[p][0]] = val; } }
+                      }
+                    } else if (/^[\s>+~]/.test(part.slice(hvIx + 6)) && !STATE.test(after)) {
+                      // Ancestor hover: e.g. ".card:hover .icon" -> parent gets group, child gets group-hover:*
+                      const ancSel = part.slice(0, hvIx).trim();
+                      const fullSel = (ancSel + part.slice(hvIx + 6)).trim();
+                      // Skip overly broad ancestor selectors (*, body, html, bare tag names)
+                      if (ancSel && /[.#\[]/.test(ancSel) && !STATE.test(ancSel) && !ancSel.includes('&') && !fullSel.includes('&')) {
+                        let els = []; try { els = document.querySelectorAll(fullSel); } catch (e) {}
+                        let k = 0;
+                        for (const el of els) {
+                          if (k++ > 80 || Date.now() - T0 > BUDGET) break;
+                          const n = elNode.get(el); if (!n) continue;
+                          let host = null; try { host = el.parentElement && el.parentElement.closest(ancSel); } catch (e) {}
+                          const hn = host && elNode.get(host);
+                          if (!hn) continue;
+                          hn._grp = 1;
+                          const gh = n._ghv || (n._ghv = {});
+                          for (const [p, v] of declEntries) { const val = hoverVal(el, p, v); if (val != null) gh[HOVER_P[p][0]] = val; }
+                        }
+                      }
+                    }
+                    continue;
+                  }
+                  const fvIx = part.lastIndexOf(':focus-visible');
+                  if (fvIx >= 0 && !/[\s>+~]/.test(part.slice(fvIx + 14))) {
+                    const base = part.replace(/:focus-visible/g, '').trim();
+                    if (base && base !== '*' && !STATE.test(base) && !base.includes('&')) {
+                      let els = []; try { els = document.querySelectorAll(base); } catch (e) {}
+                      let k = 0;
+                      for (const el of els) { if (k++ > 80 || Date.now() - T0 > BUDGET) break; const n = elNode.get(el); if (!n) continue; const f = n._fv || (n._fv = {}); for (const [p, v] of declEntries) { const val = hoverVal(el, p, v); if (val != null) f[HOVER_P[p][0]] = val; } }
+                    }
+                    continue;
+                  }
+                  const acIx = part.lastIndexOf(':active');
+                  if (acIx >= 0 && !/[\s>+~]/.test(part.slice(acIx + 7))) {
+                    const base = part.replace(/:active/g, '').trim();
+                    if (base && base !== '*' && !STATE.test(base) && !base.includes('&')) {
+                      let els = []; try { els = document.querySelectorAll(base); } catch (e) {}
+                      let k = 0;
+                      for (const el of els) { if (k++ > 80 || Date.now() - T0 > BUDGET) break; const n = elNode.get(el); if (!n) continue; const ac = n._ac || (n._ac = {}); for (const [p, v] of declEntries) { const val = hoverVal(el, p, v); if (val != null) ac[HOVER_P[p][0]] = val; } }
+                    }
+                  }
                 }
                 continue;
               }
@@ -807,6 +896,10 @@
         }
         if (n._bq) { n.bq = Object.entries(n._bq).map(([t, set]) => [+t, [...set].join(',')]); delete n._bq; }
         if (n._hv) { n.hv = n._hv; delete n._hv; }
+        if (n._ghv) { n.ghv = n._ghv; delete n._ghv; }
+        if (n._grp) { n.grp = 1; delete n._grp; }
+        if (n._fv) { n.fv = n._fv; delete n._fv; }
+        if (n._ac) { n.ac = n._ac; delete n._ac; }
       }
       ruleStats.ms = Date.now() - T0;
     })();
@@ -822,12 +915,30 @@
       themeColor: mc('meta[name="theme-color"]'), canonical: mc('link[rel="canonical"]', 'href'), generator: mc('meta[name="generator"]'), viewport: mc('meta[name="viewport"]'),
       favicons: [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="mask-icon"]')].slice(0, 8).map((l) => ({ rel: l.getAttribute('rel'), href: abs(l.getAttribute('href')), sizes: l.getAttribute('sizes') || '', type: l.getAttribute('type') || '' })),
     };
+    const linkArea = (a) => {
+      if (a.closest('header,[role="banner"]')) return 'header';
+      if (a.closest('nav,[role="navigation"]')) return 'nav';
+      if (a.closest('footer,[role="contentinfo"]')) return 'footer';
+      // Non-semantic top navbars (e.g. Tailwind's `<div class="fixed top-0 ...">`)
+      try {
+        const r = a.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.top + sy <= 110 && r.height <= 64) {
+          if (a.closest('[class*="nav" i], [class*="header" i], [class*="topbar" i], [class*="navbar" i]')) return 'header';
+          for (let p = a.parentElement, d = 0; p && p !== document.body && d < 6; p = p.parentElement, d++) {
+            const pos = getComputedStyle(p).position;
+            if (pos === 'fixed' || pos === 'sticky') return 'header';
+          }
+        }
+      } catch (e) {}
+      return 'main';
+    };
     const links = [...document.querySelectorAll('a[href]')].slice(0, 3000).map((a) => ({
       href: abs(a.getAttribute('href')), text: (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 80),
-      area: a.closest('header,[role="banner"]') ? 'header' : a.closest('nav') ? 'nav' : a.closest('footer,[role="contentinfo"]') ? 'footer' : 'main',
+      area: linkArea(a),
     })).filter((l) => /^https?:/.test(l.href));
   
-    let forms = [], cssVars = {}, fontFaces = [], keyframes = {}, mediaQueries = [], loadedFonts = [], tech = [], html = '', sheets = [], usedChars = '';
+    let forms = [], cssVars = {}, fontFaces = [], keyframes = {}, cssProperties = [], mediaQueries = [], loadedFonts = [], tech = [], html = '', sheets = [], usedChars = '';
+    const smoothScroll = rootCS.scrollBehavior === 'smooth' || getComputedStyle(document.body).scrollBehavior === 'smooth';
     if (!LITE) {
       const labText = (l) => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,input,option,datalist').forEach((x) => x.remove()); return (c.textContent || '').replace(/\s+/g, ' ').trim(); };
       const fieldLabel = (i) => { try { if (i.id) { const l = document.querySelector('label[for="' + CSS.escape(i.id) + '"]'); if (l) return labText(l); } } catch (e) {} const l2 = i.closest('label'); if (l2) return labText(l2); return i.getAttribute('aria-label') || ''; };
@@ -840,19 +951,34 @@
         };
       });
       const names = new Set();
+      const seenProp = new Set();
       const ROOTSEL = /(^|,)\s*(:root|html|body|:host|\.dark|\.light|\[data-theme[^\]]*\]|\[data-mode[^\]]*\])\s*(?=,|$)/;
       const scan = (rules, base, depth) => {
         for (const rule of rules) {
           try {
             if (rule.type === 5) fontFaces.push({ family: (rule.style.getPropertyValue('font-family') || '').replace(/["']/g, '').trim(), src: (rule.style.getPropertyValue('src') || '').slice(0, 1500), weight: rule.style.getPropertyValue('font-weight') || '400', style: rule.style.getPropertyValue('font-style') || 'normal', display: rule.style.getPropertyValue('font-display') || '', unicodeRange: (rule.style.getPropertyValue('unicode-range') || '').slice(0, 2000), base });
-            else if (rule.type === 7) { if (!keyframes[rule.name]) keyframes[rule.name] = rule.cssText.slice(0, 2500); }
+            else if (rule.type === 7) {
+              if (!keyframes[rule.name] && rule.cssText && rule.cssText.length <= 16000) keyframes[rule.name] = rule.cssText;
+            }
+            else if (typeof CSSPropertyRule !== 'undefined' && rule instanceof CSSPropertyRule) {
+              if (rule.name && !seenProp.has(rule.name) && cssProperties.length < 80) { seenProp.add(rule.name); cssProperties.push(rule.cssText); }
+            }
             else if (rule.type === 1 && rule.selectorText && ROOTSEL.test(rule.selectorText)) { for (let i = 0; i < rule.style.length; i++) { const p = rule.style[i]; if (p.startsWith('--')) names.add(p); } }
             if (rule.type === 4 && mediaQueries.length < 400) mediaQueries.push(rule.conditionText || (rule.media && rule.media.mediaText) || '');
             if (rule.cssRules && depth < 6) scan(rule.cssRules, base, depth + 1);
           } catch (e) {}
         }
       };
-      for (const sh of document.styleSheets) { sheets.push(sh.href || 'inline'); try { scan(sh.cssRules, sh.href || location.href, 0); } catch (e) {} }
+      const extraCss = new Map((window.__sbCss || []).map((x) => [x.href, x.text]));
+      for (const sh of document.styleSheets) {
+        sheets.push(sh.href || 'inline');
+        let rls = null;
+        try { rls = sh.cssRules; } catch (e) {}
+        if (!rls && sh.href && extraCss.has(sh.href)) {
+          try { const c = new CSSStyleSheet(); c.replaceSync(extraCss.get(sh.href)); rls = c.cssRules; } catch (e) {}
+        }
+        if (rls) { try { scan(rls, sh.href || location.href, 0); } catch (e) {} }
+      }
       for (const sh of document.adoptedStyleSheets || []) { sheets.push('adopted'); try { scan(sh.cssRules, location.href, 0); } catch (e) {} }
       // fonts created from JS (new FontFace(...)) are in no stylesheet — captured by inpage/hooks.mjs
       try {
@@ -929,33 +1055,49 @@
     const pick = (e) => { const c = getComputedStyle(e); return { color: toHex(c.color), bg: toHex(c.backgroundColor), bgi: c.backgroundImage === 'none' ? '' : colorsIn(c.backgroundImage).slice(0, 300), border: toHex(c.borderTopColor), shadow: c.boxShadow === 'none' ? '' : colorsIn(c.boxShadow), opacity: c.opacity, transform: c.transform === 'none' ? '' : c.transform, decoration: c.textDecorationLine, filter: c.filter === 'none' ? '' : c.filter, scale: c.scale && c.scale !== 'none' ? c.scale : '', translate: c.translate && c.translate !== 'none' ? c.translate : '' }; };
     const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   
-    // ---------- tab-like groups: role="tab" lists + rows of buttons where one is styled as active ----------
+    // ---------- tab-like groups: role="tab", Webflow/Radix tabs, hash-tab links, + rows of 2+ toggle buttons ----------
     (function tabGroups() {
       const byHost = new Map();
+      const isHashLink = (el) => { const h = el.getAttribute('href') || ''; return /^#[A-Za-z][\w-]*$/.test(h); };
       for (const it of interactive) {
-        if (it.kind !== 'button' && it.kind !== 'tab') continue;
         const el = q(it.id); if (!el || !el.parentElement) continue;
+        const hashTab = it.kind === 'link' && isHashLink(el) && it.area === 'main';
+        if (it.kind !== 'button' && it.kind !== 'tab' && !hashTab) continue;
         const pe = el.parentElement;
-        const host = it.kind === 'tab' ? el.closest('[role="tablist"]') || pe : pe.childElementCount === 1 && pe.parentElement ? pe.parentElement : pe;
+        const host = it.kind === 'tab'
+          ? el.closest('[role="tablist"], .w-tab-menu') || pe
+          : pe.childElementCount === 1 && pe.parentElement ? pe.parentElement : pe;
         if (!byHost.has(host)) byHost.set(host, []);
-        byHost.get(host).push({ it, el });
+        byHost.get(host).push({ it, el, hashTab });
       }
-      const ACTIVE = /(^|[\s_-])(active|selected|current|is-active|is-selected|on)($|[\s_-])/i;
+      const ACTIVE = /(^|[\s_-])(active|selected|current|is-active|is-selected|w--current|on)($|[\s_-])/i;
       const stateOn = (e) => e.getAttribute('aria-pressed') === 'true' || e.getAttribute('aria-selected') === 'true' || (e.hasAttribute('aria-current') && e.getAttribute('aria-current') !== 'false') || /^(active|on|open|checked)$/.test(e.getAttribute('data-state') || '') || e.hasAttribute('data-active') || ACTIVE.test(e.getAttribute('class') || '');
       let gid = 0;
       for (const [host, list] of byHost) {
         if (list.length < 2 || list.length > 16) continue;
         if (list.every((x) => x.it.kind === 'tab')) {
           gid++;
-          list.forEach((x) => { x.it.group = 'g' + gid; x.it.active = x.el.getAttribute('aria-selected') === 'true' || stateOn(x.el); });
+          const hasAct = list.some((x) => x.el.getAttribute('aria-selected') === 'true' || stateOn(x.el));
+          list.forEach((x, i) => { x.it.group = 'g' + gid; x.it.active = hasAct ? (x.el.getAttribute('aria-selected') === 'true' || stateOn(x.el)) : i === 0; });
           continue;
         }
-        if (list.length < 3 || list.some((x) => x.it.kind !== 'button' || !x.it.text || x.it.text.length > 40 || x.it.tag !== list[0].it.tag) || host.closest('form')) continue;
-        const key = (e) => { const c = getComputedStyle(e); return [c.color, c.backgroundColor, c.fontWeight, c.borderTopColor, c.boxShadow, c.textDecorationLine].join('|'); };
+        if (host.closest('form') || host.closest('header, footer, nav, [role="navigation"]')) continue;
+        if (list.some((x) => (!x.hashTab && x.it.kind !== 'button') || !x.it.text || x.it.text.length > 48 || x.it.tag !== list[0].it.tag)) continue;
+        const key = (e) => { const c = getComputedStyle(e); return [c.color, c.backgroundColor, c.fontWeight, c.borderTopColor, c.borderBottomColor, c.boxShadow, c.textDecorationLine].join('|'); };
         const keys = list.map((x) => key(x.el));
         const cnt = new Map(); keys.forEach((k) => cnt.set(k, (cnt.get(k) || 0) + 1));
         let act = list.findIndex((x) => stateOn(x.el));
-        if (act < 0 && cnt.size === 2) { const u = keys.findIndex((k) => cnt.get(k) === 1); if (u >= 0 && cnt.get(keys[(u + 1) % keys.length]) === list.length - 1) act = u; }
+        if (act < 0 && cnt.size === 2) {
+          if (list.length === 2) {
+            // 2-tab switcher (e.g. Monthly/Yearly, Overview/Details): only accept without explicit active class when host looks like a tab/toggle/billing switcher
+            const hostSig = [host.getAttribute('class') || '', host.getAttribute('id') || '', host.getAttribute('role') || ''].join(' ');
+            const r0 = list[0].el.getBoundingClientRect(), r1 = list[1].el.getBoundingClientRect();
+            if (/(tab|toggle|switch|segment|billing|period|switcher)/i.test(hostSig) && Math.abs(r0.top - r1.top) <= 12) act = 0;
+          } else {
+            const u = keys.findIndex((k) => cnt.get(k) === 1);
+            if (u >= 0 && cnt.get(keys[(u + 1) % keys.length]) === list.length - 1) act = u;
+          }
+        }
         if (act < 0) continue;
         gid++;
         list.forEach((x, i) => { x.it.kind = 'tab'; x.it.group = 'g' + gid; x.it.active = i === act; x.it.heur = 1; });
@@ -965,7 +1107,31 @@
     window.__sb = {
       hoverState(id) { const el = q(id); if (!el) return null; const kids = [...el.querySelectorAll('svg, img, span, i')].slice(0, 3); const host = el.closest('li') || el.parentElement; return { self: pick(el), kids: kids.map(pick), hostText: host ? (host.innerText || '').trim().slice(0, 3000) : '' }; },
       openDetails() { const out = []; document.querySelectorAll('details').forEach((d) => { const sm = d.querySelector('summary'); d.open = true; const qq = sm ? (sm.innerText || '').trim() : ''; let aa = (d.innerText || '').trim(); if (aa.startsWith(qq)) aa = aa.slice(qq.length).trim(); if (qq || aa) out.push({ q: qq.slice(0, 300), a: aa.slice(0, 3000) }); }); return out; },
-      tabPanel(id) { const tab = q(id); if (!tab) return null; const ctl = tab.getAttribute('aria-controls'); let panel = ctl ? document.getElementById(ctl) : null; if (!vis(panel)) { const list = tab.closest('[role="tablist"]'); const scope = (list && list.parentElement) || document; panel = [...scope.querySelectorAll('[role="tabpanel"]')].find(vis) || null; } return { label: (tab.innerText || '').trim().slice(0, 120), text: panel ? (panel.innerText || '').trim().slice(0, 4000) : '' }; },
+      tabPanel(id) {
+        const tab = q(id); if (!tab) return null;
+        const ariaCtl = tab.getAttribute('aria-controls');
+        const hashCtl = !ariaCtl ? (tab.getAttribute('href') || '').replace(/^#/, '') : '';
+        let panel = ariaCtl ? document.getElementById(ariaCtl) : null;
+        if (!panel && hashCtl) {
+          const target = document.getElementById(hashCtl);
+          // Ignore TOC heading anchors (#section-heading): a real tab panel is a container, not an <h1>-<h6>
+          if (target && !/^H[1-6]$/.test(target.tagName)) panel = target;
+        }
+        if (!vis(panel)) {
+          const wtab = tab.getAttribute('data-w-tab') || tab.getAttribute('data-tab');
+          if (wtab) {
+            const scope = tab.closest('.w-tabs, [data-tabs], section') || document;
+            panel = scope.querySelector(`.w-tab-pane[data-w-tab="${CSS.escape(wtab)}"], [data-tab-panel="${CSS.escape(wtab)}"]`) || null;
+          }
+        }
+        if (!vis(panel)) {
+          const list = tab.closest('[role="tablist"], .w-tab-menu');
+          const scope = (list && list.parentElement) || document;
+          panel = [...scope.querySelectorAll('[role="tabpanel"], .w-tab-pane.w--tab-active, [data-state="active"][role="tabpanel"]')].find(vis) || null;
+        }
+        const images = panel ? [...panel.querySelectorAll('img')].slice(0, 8).map((im) => ({ src: im.currentSrc || im.src || '', alt: im.getAttribute('alt') || '' })).filter((x) => x.src) : [];
+        return { label: (tab.innerText || '').trim().slice(0, 120), text: panel ? (panel.innerText || '').trim().slice(0, 5000) : '', images };
+      },
       expandedText(id) { const el = q(id); if (!el) return null; const ctl = el.getAttribute('aria-controls'); let region = ctl ? document.getElementById(ctl) : null; if (!region) region = el.nextElementSibling || (el.parentElement && el.parentElement.nextElementSibling); const label = (el.innerText || '').trim(); let text = region && vis(region) ? (region.innerText || '').trim() : ''; if (text.startsWith(label)) text = text.slice(label.length).trim(); return { label: label.slice(0, 300), text: text.slice(0, 3000), expanded: el.getAttribute('aria-expanded') }; },
       findBurger() {
         const rx = /menu|burger|hamburger|nav-?toggle|toggle-?nav|navbar-toggler|меню|навигац|open navigation|mobile-nav/i;
@@ -1066,28 +1232,116 @@
       },
     };
   
+    // ---------- synthesize CSS @keyframes for WAAPI-driven animations (Framer Motion / JS animate()) ----------
+    const kebabProp = (p) => String(p).replace(/([A-Z])/g, '-$1').toLowerCase();
+    const buildWaKeyframes = (name, kfs) => {
+      if (!Array.isArray(kfs) || kfs.length < 2) return null;
+      const steps = [];
+      for (let i = 0; i < kfs.length; i++) {
+        const k = kfs[i]; if (!k || typeof k !== 'object') continue;
+        const pct = typeof k.offset === 'number' && Number.isFinite(k.offset) ? Math.round(k.offset * 100) : Math.round((i / (kfs.length - 1)) * 100);
+        const decls = [];
+        for (const [p, v] of Object.entries(k)) {
+          if (p === 'offset' || p === 'easing' || p === 'composite' || v === undefined || v === null || v === '') continue;
+          decls.push(`${kebabProp(p)}: ${String(v)}`);
+        }
+        if (decls.length) steps.push(`  ${pct}% { ${decls.join('; ')}; }`);
+      }
+      return steps.length >= 2 ? `@keyframes ${name} {\n${steps.join('\n')}\n}` : null;
+    };
+    let waSeq = 0;
     const webAnimsRaw = typeof window.__sbWebAnims === 'function' ? window.__sbWebAnims() : (Array.isArray(window.__sbWebAnims) ? window.__sbWebAnims : []);
     const capturedRaw = Array.isArray(window.__sbCapturedAnims) ? window.__sbCapturedAnims : [];
-    const webAnims = [...capturedRaw, ...webAnimsRaw].slice(0, 120);
+    const cleanWebAnims = [];
+    for (const a of webAnimsRaw) {
+      if (!a || typeof a !== 'object') continue;
+      const tgt = a.target && a.target.nodeType === 1 ? a.target : null;
+      const node = tgt ? elNode.get(tgt) : null;
+      const kfs = Array.isArray(a.keyframes) ? a.keyframes : null;
+      if (node && kfs && kfs.length >= 2 && a.duration > 0 && !(node.s && node.s.animation) && waSeq < 30) {
+        const kfName = `sb-wa-${++waSeq}`;
+        const kfCss = buildWaKeyframes(kfName, kfs);
+        if (kfCss) {
+          keyframes[kfName] = kfCss;
+          const s = node.s || (node.s = {});
+          const iter = a.iterations === Infinity || a.iterations === 'infinite' ? 'infinite' : String(a.iterations || 1);
+          s.animation = [kfName, `${a.duration}ms`, a.easing || 'ease', iter, `${a.delay || 0}ms`, a.direction || 'normal', a.fill || 'none', 'running'].join(' | ');
+        }
+      }
+      cleanWebAnims.push({
+        name: a.name || 'waapi',
+        kind: 'waapi',
+        tag: tgt ? tgt.tagName.toLowerCase() : (a.tag || ''),
+        cls: tgt && typeof tgt.className === 'string' ? tgt.className.trim().split(/\s+/).slice(0, 3).join('.') : (a.cls || ''),
+        duration: Number(a.duration) || 0,
+        delay: Number(a.delay) || 0,
+        easing: String(a.easing || 'ease'),
+        iterations: a.iterations === Infinity ? 'infinite' : (a.iterations || 1),
+        direction: a.direction || 'normal',
+        fill: a.fill || 'none',
+      });
+    }
+    if (window.__sbAnimTargets && window.__sbAnimTargets.get) {
+      for (const [el, node] of elNode) {
+        const rec = window.__sbAnimTargets.get(el);
+        if (!rec || (node.s && node.s.animation) || waSeq >= 30) continue;
+        const kfName = `sb-wa-${++waSeq}`;
+        const kfCss = buildWaKeyframes(kfName, rec.keyframes);
+        if (kfCss) {
+          keyframes[kfName] = kfCss;
+          const s = node.s || (node.s = {});
+          s.animation = [kfName, `${rec.duration}ms`, rec.easing || 'ease', String(rec.iterations || 1), `${rec.delay || 0}ms`, rec.direction || 'normal', rec.fill || 'none', 'running'].join(' | ');
+        }
+      }
+    }
+    const webAnims = [...capturedRaw, ...cleanWebAnims].slice(0, 150);
     const revealNodes = [];
     for (const [, n] of elNode) {
-      if (n.rev && revealNodes.length < 120) revealNodes.push({ id: n.i, tag: n.t, ...n.rev });
+      if (n.rev && revealNodes.length < 150) revealNodes.push({ id: n.i, tag: n.t, ...n.rev });
     }
     const animations = {
       webAnimations: webAnims,
       scrollReveals: revealNodes,
+      smoothScroll,
     };
+  
+    // ---------- SPA route discovery (history hooks, data-href, Next.js build manifest / __NEXT_DATA__) ----------
+    const spaRouteSet = new Set();
+    const addSpaRoute = (raw) => {
+      if (!raw || typeof raw !== 'string') return;
+      const s = raw.trim();
+      if (!s || /^(#|mailto:|tel:|javascript:|data:)/i.test(s)) return;
+      if (/\[[^\]]+\]/.test(s)) return; // skip Next.js dynamic route templates like /blog/[slug]
+      try {
+        const u = new URL(s, location.href);
+        if (u.origin === location.origin && !/\.(js|css|json|png|jpe?g|svg|webp|woff2?|ico|xml)$/i.test(u.pathname)) spaRouteSet.add(u.href);
+      } catch (e) {}
+    };
+    try { for (const r of (window.__sbRoutes ? window.__sbRoutes() : [])) addSpaRoute(r); } catch (e) {}
+    try {
+      for (const el of document.querySelectorAll('[data-href], [data-url], [data-route], [data-to]')) {
+        addSpaRoute(el.getAttribute('data-href') || el.getAttribute('data-url') || el.getAttribute('data-route') || el.getAttribute('data-to'));
+        if (spaRouteSet.size >= 150) break;
+      }
+    } catch (e) {}
+    try {
+      if (window.__BUILD_MANIFEST && Array.isArray(window.__BUILD_MANIFEST.sortedPages)) {
+        for (const p of window.__BUILD_MANIFEST.sortedPages) if (typeof p === 'string' && !p.startsWith('/_')) addSpaRoute(p);
+      }
+    } catch (e) {}
+    const spaRoutes = [...spaRouteSet].slice(0, 150);
   
     return {
       url: location.href, viewport: { w: VW, h: VH }, docHeight: DOC_H, rootFontSize: parseFloat(rootCS.fontSize) || 16, pageBg, meta, tech,
-      cssVars, fontFaces, keyframes, mediaQueries: [...new Set(mediaQueries)].slice(0, 200), loadedFonts, sheets, usedChars,
-      tree, svgs, images, bgImages, media, interactive, links, forms, html, animations,
+      cssVars, fontFaces, keyframes, cssProperties, mediaQueries: [...new Set(mediaQueries)].slice(0, 200), loadedFonts, sheets, usedChars,
+      tree, svgs, images, bgImages, media, interactive, links, spaRoutes, forms, html, animations,
       stats: { nodes: count, truncated, ms: Date.now() - t0, rules: ruleStats },
     };
   };
   const snapshotPage = function snapshotPage(opts = {}) {
     const t0 = Date.now();
     const MAX = opts.maxBytes || 40e6;
+    const BUDGET = opts.budgetMs || 25000;
     const FRAME_DEPTH = opts.frameDepth ?? 2;
     const res = []; const resIdx = new Map();
     const stats = { nodes: 0, shadowRoots: 0, closedShadowRoots: 0, canvases: 0, adoptedSheets: 0, cssomSheets: 0, inlinedSheets: 0, externalSheets: 0, frames: 0, jsFonts: 0, formFields: 0, truncated: false };
@@ -1182,7 +1436,7 @@
     const RAW_SKIP = new Set(['script', 'noscript', 'base', 'template']);
     const kids = (p, depth) => { let out = ''; for (let n = p.firstChild; n; n = n.nextSibling) out += node(n, depth); return out; };
     function node(n, depth) {
-      if (size > MAX) { stats.truncated = true; return ''; }
+      if (size > MAX || ((stats.nodes & 255) === 0 && Date.now() - t0 > BUDGET)) { stats.truncated = true; return ''; }
       if (n.nodeType === 3) {
         const p = n.parentNode && n.parentNode.localName;
         const s = p === 'style' ? guardCss(n.data) : escT(n.data);
@@ -1227,12 +1481,14 @@
         for (const k of ['srcset', 'sizes', 'loading', 'decoding', 'data-src', 'data-srcset', 'data-lazy-src']) drop.add(k);
       }
       if (tag === 'source' && el.parentElement && el.parentElement.localName === 'picture') return '';
-      if (tag === 'canvas') {
+      if (tag === 'canvas' && stats.canvases < 8 && (Date.now() - t0) < BUDGET * 0.7) {
         try {
-          const d = el.toDataURL('image/png');
-          if (d && d.length > 200 && d.length < 12e6) {
-            stats.canvases++;
-            over.style = `${cssUrls(el.getAttribute('style') || '', BASE, 'A').replace(/;?\s*$/, ';')}background:url("${d}") 0 0/100% 100% no-repeat;`;
+          if ((el.width || 0) * (el.height || 0) <= 4500000) {
+            const d = el.toDataURL('image/png');
+            if (d && d.length > 200 && d.length < 12e6) {
+              stats.canvases++;
+              over.style = `${cssUrls(el.getAttribute('style') || '', BASE, 'A').replace(/;?\s*$/, ';')}background:url("${d}") 0 0/100% 100% no-repeat;`;
+            }
           }
         } catch (e) {}
       }
@@ -1315,14 +1571,16 @@
     const hidden = (cs) => op(cs) < 0.05 || cs.visibility === 'hidden';
     const SKIP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[aria-hidden="true"],[hidden],template,details:not([open])';
     const IGNORE = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|OPTION|OPTGROUP|BR|WBR|SOURCE|TRACK|PATH|G|DEFS|STOP|USE)$/i;
-    const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map();
+    const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map(); const initMeta = new Map();
     let scannedCount = 0, rescans = 0;
+    const parseMs = (v) => { const s = String(v || '').split(',')[0].trim(); const n = parseFloat(s); if (!Number.isFinite(n) || n <= 0) return 0; return Math.round(s.endsWith('ms') ? n : n * 1000); };
     const floating = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
     const finishOwn = (el) => { try { for (const a of el.getAnimations()) { const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; if (t && Number.isFinite(t.endTime) && t.endTime < 60000 && a.playState !== 'finished') a.finish(); } } catch (e) {} };
     const scan = () => {
-      if (!reveal || !document.body) return;
+      if (!reveal || !document.body || Date.now() - t0 > budgetMs) return;
       const all = document.body.getElementsByTagName('*'); scannedCount = all.length;
       for (let i = 0; i < all.length && i < 25000; i++) {
+        if ((i & 255) === 0 && Date.now() - t0 > budgetMs) return;
         const el = all[i]; if (seen.has(el)) continue; seen.add(el);
         if (IGNORE.test(el.tagName)) continue;
         const cs = getComputedStyle(el);
@@ -1334,13 +1592,21 @@
         if (el.closest(SKIP) || floating(el.parentElement)) continue;
         cands.add(el);
         initTf.set(el, cs.transform || 'none');
+        initMeta.set(el, {
+          filter: cs.filter && cs.filter !== 'none' ? cs.filter : '',
+          dur: parseMs(cs.transitionDuration),
+          delay: parseMs(cs.transitionDelay),
+          easing: (cs.transitionTimingFunction || '').split(/,\s*(?![^()]*\))/)[0].trim(),
+        });
         if (cands.size > 3000) return;
       }
     };
     // candidates in the viewport now: finish their transitions, remember the attributes of the visible state
     const check = () => {
       let pending = 0;
+      let ci = 0;
       for (const el of cands) {
+        if ((++ci & 127) === 0 && Date.now() - t0 > budgetMs) break;
         if (!el.isConnected) continue;
         const r = el.getBoundingClientRect();
         if (r.bottom <= 0 || r.top >= innerHeight || r.width < 1) continue;
@@ -1351,19 +1617,37 @@
         snaps.set(el, { cls: el.getAttribute('class'), style: el.getAttribute('style'), opacity: cs.opacity, transform: cs.transform, visibility: cs.visibility });
         if (!window.__sbRevealMap.has(el)) {
           const tf0 = initTf.get(el) || 'none';
+          const meta = initMeta.get(el) || {};
           let preset = 'fade-up';
-          const m = /^matrix\(([^)]+)\)$/.exec(tf0);
-          if (m) {
-            const p = m[1].split(',').map(Number);
-            const sx = Math.hypot(p[0], p[1]), tx = p[4] || 0, ty = p[5] || 0;
-            if (Math.abs(sx - 1) > 0.06 && sx < 1) preset = 'zoom-in';
-            else if (ty > 6) preset = 'fade-up';
-            else if (ty < -6) preset = 'fade-down';
-            else if (tx > 6) preset = 'fade-left';
-            else if (tx < -6) preset = 'fade-right';
-            else preset = 'fade-in';
+          let distance = 0;
+          if (/blur\(/i.test(meta.filter || '')) {
+            preset = 'blur-in';
+          } else {
+            const m = /^matrix\(([^)]+)\)$/.exec(tf0);
+            if (m) {
+              const p = m[1].split(',').map(Number);
+              const sx = Math.hypot(p[0], p[1]), tx = p[4] || 0, ty = p[5] || 0;
+              if (Math.abs(sx - 1) > 0.06 && sx < 1) preset = 'zoom-in';
+              else if (Math.abs(sx - 1) > 0.06 && sx > 1) preset = 'zoom-out';
+              else if (ty > 6) { preset = 'fade-up'; distance = Math.min(80, Math.round(Math.abs(ty))); }
+              else if (ty < -6) { preset = 'fade-down'; distance = Math.min(80, Math.round(Math.abs(ty))); }
+              else if (tx > 6) { preset = 'fade-left'; distance = Math.min(80, Math.round(Math.abs(tx))); }
+              else if (tx < -6) { preset = 'fade-right'; distance = Math.min(80, Math.round(Math.abs(tx))); }
+              else preset = 'fade-in';
+            } else {
+              preset = 'fade-in';
+            }
           }
-          window.__sbRevealMap.set(el, { preset, durationMs: 650, delayMs: 0 });
+          const liveDur = parseMs(cs.transitionDuration) || meta.dur || 650;
+          const liveDelay = parseMs(cs.transitionDelay) || meta.delay || 0;
+          const liveEase = (cs.transitionTimingFunction || meta.easing || '').split(/,\s*(?![^()]*\))/)[0].trim();
+          window.__sbRevealMap.set(el, {
+            preset,
+            durationMs: Math.min(2500, Math.max(150, liveDur)),
+            delayMs: Math.min(1500, liveDelay),
+            ...(liveEase && liveEase !== 'ease' ? { easing: liveEase } : {}),
+            ...(distance >= 8 ? { distance } : {}),
+          });
         }
       }
       return pending;
@@ -1399,7 +1683,8 @@
         if (s.style === null) el.removeAttribute('style'); else el.setAttribute('style', s.style);
       }
       await frames();
-      for (const b of back) {
+      for (const b of back.slice(0, 500)) {
+        if (Date.now() - t0 > budgetMs + 4000) break;
         const { el, s } = b;
         finishOwn(el);
         let cs = getComputedStyle(el);
@@ -1456,29 +1741,38 @@
   const finishAnimationsInPage = async function finishAnimationsInPage() {
     let n = 0;
     if (!window.__sbCapturedAnims) window.__sbCapturedAnims = [];
+    if (!window.__sbAnimTargets) window.__sbAnimTargets = new WeakMap();
     for (const a of document.getAnimations ? document.getAnimations() : []) {
       try {
         const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-        if (a.effect && window.__sbCapturedAnims.length < 150) {
-          const kfs = a.effect.getKeyframes ? a.effect.getKeyframes().slice(0, 10) : [];
+        if (a.effect && window.__sbCapturedAnims.length < 200) {
+          const kfs = a.effect.getKeyframes ? a.effect.getKeyframes().slice(0, 16) : [];
           const target = a.effect.target;
           const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
-          window.__sbCapturedAnims.push({
+          const cls = target && typeof target.className === 'string' ? target.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+          const rec = {
             name: a.animationName || a.transitionProperty || a.id || 'web-anim',
             kind: a.animationName ? 'css-keyframes' : a.transitionProperty ? 'css-transition' : 'waapi',
             tag,
+            cls,
             duration: t ? Number(t.duration) || 0 : 0,
             delay: t ? Number(t.delay) || 0 : 0,
             easing: (t && t.easing) || 'ease',
             iterations: t ? (Number.isFinite(t.iterations) ? t.iterations : 'infinite') : 1,
+            direction: (t && t.direction) || 'normal',
+            fill: (t && t.fill) || 'none',
             keyframes: kfs.map((k) => {
               const o = { offset: k.offset, easing: k.easing };
-              for (const p of ['opacity', 'transform', 'translate', 'scale', 'rotate', 'filter', 'backgroundColor', 'color']) {
+              for (const p of ['opacity', 'transform', 'translate', 'scale', 'rotate', 'filter', 'backgroundColor', 'color', 'clipPath', 'boxShadow']) {
                 if (k[p] !== undefined && k[p] !== '') o[p] = k[p];
               }
               return o;
             }),
-          });
+          };
+          window.__sbCapturedAnims.push(rec);
+          if (target && target.nodeType === 1 && rec.kind === 'waapi' && rec.duration > 0 && rec.keyframes.length >= 2 && !window.__sbAnimTargets.has(target)) {
+            window.__sbAnimTargets.set(target, rec);
+          }
         }
         if (a.playState === 'finished') continue;
         if (!t || !Number.isFinite(t.endTime) || t.endTime > 60000) continue;
@@ -1504,7 +1798,7 @@
   const freezeMotionInPage = function freezeMotionInPage() {
     if (document.getElementById('__sb-freeze')) return false;
     const st = document.createElement('style'); st.id = '__sb-freeze';
-    st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important;caret-color:transparent!important}html{scroll-behavior:auto!important}';
+    st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important;caret-color:transparent!important}html{scroll-behavior:auto!important}[data-sb-reveal]{opacity:1!important;transform:none!important;filter:none!important}';
     (document.head || document.documentElement).appendChild(st);
     return true;
   };
@@ -1672,7 +1966,7 @@
           const now = new Set(snap.lines);
           const added = snap.lines.filter((l) => !baseSet.has(l));
           const gone = base.lines.filter((l) => !now.has(l)); const removed = gone.length;
-          rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 4000) : '', added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
+          rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
         }
         await press(q(active.id)); await sleep(200);
         if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);

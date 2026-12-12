@@ -24,7 +24,7 @@ const KNOWN = new Set('a abbr address article aside b blockquote button caption 
 const VOID = new Set(['input', 'hr', 'img']);
 const ORDER = ['display', 'position', 'inset', 'z', 'counters', 'float', 'clear', 'flexDir', 'flexWrap', 'justify', 'items', 'gridCols', 'gridAreas', 'autoRows', 'autoCols', 'gridFlow', 'area', 'colSpan', 'rowSpan', 'flex', 'self', 'order', 'w', 'h', 'maxW', 'minW', 'maxH', 'minH', 'm', 'p', 'gap',
   'fontFamily', 'fontSize', 'fontWeight', 'tracking', 'italic', 'textAlign', 'textTransform', 'whitespace', 'textColor', 'textShadow', 'cursor',
-  'border', 'rounded', 'bg', 'bgImg', 'bgClip', 'bgOrigin', 'mask', 'isolation', 'shadow', 'opacity', 'overflow', 'clamp', 'transform', 'filter', 'backdrop', 'blend', 'clip', 'aspect', 'objectFit', 'objectPos', 'valign', 'table', 'list', 'decoration', 'textWrap', 'appearance', 'accent', 'columns', 'breakInside', 'transition', 'animation', 'sr', 'before', 'after', 'firstLetter', 'marker', 'placeholder', 'hover'];
+  'border', 'rounded', 'bg', 'bgImg', 'bgClip', 'bgOrigin', 'mask', 'isolation', 'shadow', 'opacity', 'overflow', 'clamp', 'transform', 'origin', 'filter', 'backdrop', 'blend', 'clip', 'aspect', 'objectFit', 'objectPos', 'valign', 'table', 'list', 'decoration', 'textWrap', 'appearance', 'accent', 'columns', 'breakInside', 'transition', 'animation', 'sr', 'before', 'after', 'firstLetter', 'marker', 'placeholder', 'group', 'hover'];
 const ORD = Object.fromEntries(ORDER.map((k, i) => [k, i]));
 const EXTRA_RESET = { table: 'border-collapse table-auto caption-top', textWrap: 'text-clip break-normal [overflow-wrap:normal] text-wrap', appearance: 'appearance-auto', accent: 'accent-auto', counters: '[counter-reset:none] [counter-increment:none]', columns: 'columns-auto [column-rule:none]', breakInside: 'break-inside-auto', bgOrigin: '[background-origin:padding-box]', mask: '[mask-image:none]', isolation: 'isolation-auto', float: 'float-none', clear: 'clear-none', gridAreas: '[grid-template-areas:none]', autoRows: 'auto-rows-auto', autoCols: 'auto-cols-auto', area: '[grid-area:auto]', bgClip: 'bg-clip-border', blend: 'mix-blend-normal', clip: '[clip-path:none]', objectPos: 'object-center', animation: 'animate-none', gridFlow: 'grid-flow-row', before: 'before:hidden', after: 'after:hidden' };
 const displayOf = (n) => (n.s && n.s.display) || expectedDisplay(n.t);
@@ -149,7 +149,11 @@ export function createSkeleton(ctx) {
         else push(k, [needM ? tw.INH[k](eM) : '', needM || needD ? pre(tw.INH[k](eD), prefixFor(D, M, k)) : ''].filter(Boolean).join(' '));
       }
     }
-    if (en.D && (mode !== 'm' && mode !== 'mOnly')) { const h = ctx.hoverFor ? ctx.hoverFor(en.D) : ''; if (h) out.push(['hover', h]); }
+    if (en.D && (mode !== 'm' && mode !== 'mOnly')) {
+      if (en.D.grp) out.push(['group', 'group']);
+      const h = ctx.hoverFor ? ctx.hoverFor(en.D) : '';
+      if (h) out.push(['hover', h]);
+    }
     const N0 = en.D || en.M;
     if (N0 && N0.t === 'button' && !textOf(N0, 60).trim()) return out.filter(([k, c]) => c && c.trim() && (!INH_GROUP_KEYS[k] || k === 'cursor')).sort((a, b) => (ORD[a[0]] ?? 99) - (ORD[b[0]] ?? 99));
     return out.filter(([, c]) => c && c.trim()).sort((a, b) => (ORD[a[0]] ?? 99) - (ORD[b[0]] ?? 99));
@@ -412,7 +416,9 @@ export function createSkeleton(ctx) {
         const p = N.rev.preset && N.rev.preset !== 'fade-up' ? ` preset="${N.rev.preset}"` : '';
         const d = N.rev.durationMs && N.rev.durationMs !== 650 ? ` durationMs={${N.rev.durationMs}}` : '';
         const dl = N.rev.delayMs ? ` delayMs={${N.rev.delayMs}}` : '';
-        return `${ind}<AnimateOnScroll${p}${d}${dl}>\n${res.replace(/^/gm, '  ')}\n${ind}</AnimateOnScroll>`;
+        const dist = N.rev.distance && N.rev.distance !== 28 ? ` distance={${N.rev.distance}}` : '';
+        const ez = N.rev.easing ? ` easing=${jsEsc(N.rev.easing)}` : '';
+        return `${ind}<AnimateOnScroll${p}${d}${dl}${dist}${ez}>\n${res.replace(/^/gm, '  ')}\n${ind}</AnimateOnScroll>`;
       }
       return res;
     }
@@ -454,7 +460,9 @@ export function createSkeleton(ctx) {
       const p = N.rev.preset && N.rev.preset !== 'fade-up' ? ` preset="${N.rev.preset}"` : '';
       const d = N.rev.durationMs && N.rev.durationMs !== 650 ? ` durationMs={${N.rev.durationMs}}` : '';
       const dl = N.rev.delayMs ? ` delayMs={${N.rev.delayMs}}` : '';
-      return `${ind}<AnimateOnScroll${p}${d}${dl}>\n${res.replace(/^/gm, '  ')}\n${ind}</AnimateOnScroll>`;
+      const dist = N.rev.distance && N.rev.distance !== 28 ? ` distance={${N.rev.distance}}` : '';
+      const ez = N.rev.easing ? ` easing=${jsEsc(N.rev.easing)}` : '';
+      return `${ind}<AnimateOnScroll${p}${d}${dl}${dist}${ez}>\n${res.replace(/^/gm, '  ')}\n${ind}</AnimateOnScroll>`;
     }
     return res;
   }

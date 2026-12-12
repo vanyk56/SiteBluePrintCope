@@ -18,6 +18,8 @@ export const PKG_VERSIONS = {
   '@types/react-dom': '^19.0.0',
 };
 
+const BAD_SVG_OPEN_ATTR = /\s+(?:size|icon|variant|weight|lucide|t|p-id|active|selected|loading|disabled)=(?:"[^"]*"|'[^']*'|\{[^}]*\})/gi;
+
 export function iconsFile(site) {
   const icons = site.icons || [];
   if (!icons.length) {
@@ -25,7 +27,12 @@ export function iconsFile(site) {
   }
   const lines = [`import type { SVGProps } from 'react';`, ''];
   for (const ic of icons) {
-    const jsx = String(ic.jsx || '<svg viewBox="0 0 24 24" />').replace(/^<svg\b/, '<svg {...props}');
+    let jsx = String(ic.jsx || '<svg viewBox="0 0 24 24" />');
+    // Clean invalid non-SVG attributes from the opening <svg ...> tag (e.g. Linear's size="22") and avoid duplicate {...props}
+    jsx = jsx.replace(/^<svg\b([^>]*?)(\s*\/?)>/, (m, attrs, slash) => {
+      const cleaned = attrs.replace(BAD_SVG_OPEN_ATTR, '').replace(/\s*\{\.\.\.props\}/g, '');
+      return `<svg${cleaned} {...props}${slash}>`;
+    });
     lines.push(`export function ${ic.name}(props: SVGProps<SVGSVGElement>) {`);
     lines.push(`  return (`);
     lines.push(`    ${jsx}`);
@@ -167,10 +174,19 @@ export function pageFile(site, p) {
   // <main> already lives in app/layout.tsx when the original wraps the page content itself (grid / flex shell):
   // the page blocks must stay its direct children — a nested <main> or <div> would become the only grid item
   // and collapse a "sidebar | article | toc" layout into one column. Fragment, or display:contents for classes.
+  // Also preserve direct flex/grid children when the innermost layoutWrap is a flex/grid container (e.g. Radix 2-col xl:flex-row).
   const inLayoutMain = !!(site.layoutMain && site.layoutMain.cls);
+  const innerWrap = (site.layoutWrap || []).length ? site.layoutWrap[site.layoutWrap.length - 1] : null;
+  const inLayoutFlexOrGrid = !inLayoutMain && !!(innerWrap && /\b(?:flex|inline-flex|grid|inline-grid)\b/.test(innerWrap.cls || ''));
   const mainTag = inLayoutMain ? (mainCls ? 'div' : '') : 'main';
-  if (inLayoutMain && mainCls) mainCls = 'contents ' + mainCls;
+  if ((inLayoutMain && mainCls) || inLayoutFlexOrGrid) mainCls = mainCls ? 'contents ' + mainCls : 'contents';
+  const myBg = p && p.raw && p.raw.pageBg;
+  const baseBg = (site.tokens && site.tokens.pageBg) || (site.home && site.home.raw && site.home.raw.pageBg);
+  const diffPageBg = p !== site.home && myBg && baseBg && /^#[0-9a-f]{3,8}$/i.test(myBg) && myBg.toLowerCase() !== baseBg.toLowerCase() ? myBg : null;
   lines.push(`    <${mainTag}${mainCls ? ` className="${mainCls}"` : ''}>`);
+  if (diffPageBg) {
+    lines.push(`      <style>{\`body{background-color:${diffPageBg}!important;}\`}</style>`);
+  }
 
   const open = [];
   const pad = (depth) => '      ' + '  '.repeat(depth);
@@ -245,9 +261,13 @@ export async function writeProject(site, outDir, { siteName = 'site-clone', hook
   const files = [];
 
   const put = async (rel, content) => {
+    let text = content;
+    if (hooks && typeof hooks.waterfall === 'function') {
+      text = await hooks.waterfall('beforeWrite', text, { file: rel });
+    }
     const abs = path.join(root, rel);
     await ensureDir(path.dirname(abs));
-    await writeText(abs, content);
+    await writeText(abs, text);
     files.push(rel);
   };
 

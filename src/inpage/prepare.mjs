@@ -39,14 +39,16 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
   const hidden = (cs) => op(cs) < 0.05 || cs.visibility === 'hidden';
   const SKIP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[aria-hidden="true"],[hidden],template,details:not([open])';
   const IGNORE = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|OPTION|OPTGROUP|BR|WBR|SOURCE|TRACK|PATH|G|DEFS|STOP|USE)$/i;
-  const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map();
+  const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map(); const initMeta = new Map();
   let scannedCount = 0, rescans = 0;
+  const parseMs = (v) => { const s = String(v || '').split(',')[0].trim(); const n = parseFloat(s); if (!Number.isFinite(n) || n <= 0) return 0; return Math.round(s.endsWith('ms') ? n : n * 1000); };
   const floating = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
   const finishOwn = (el) => { try { for (const a of el.getAnimations()) { const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; if (t && Number.isFinite(t.endTime) && t.endTime < 60000 && a.playState !== 'finished') a.finish(); } } catch (e) {} };
   const scan = () => {
-    if (!reveal || !document.body) return;
+    if (!reveal || !document.body || Date.now() - t0 > budgetMs) return;
     const all = document.body.getElementsByTagName('*'); scannedCount = all.length;
     for (let i = 0; i < all.length && i < 25000; i++) {
+      if ((i & 255) === 0 && Date.now() - t0 > budgetMs) return;
       const el = all[i]; if (seen.has(el)) continue; seen.add(el);
       if (IGNORE.test(el.tagName)) continue;
       const cs = getComputedStyle(el);
@@ -58,13 +60,21 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
       if (el.closest(SKIP) || floating(el.parentElement)) continue;
       cands.add(el);
       initTf.set(el, cs.transform || 'none');
+      initMeta.set(el, {
+        filter: cs.filter && cs.filter !== 'none' ? cs.filter : '',
+        dur: parseMs(cs.transitionDuration),
+        delay: parseMs(cs.transitionDelay),
+        easing: (cs.transitionTimingFunction || '').split(/,\s*(?![^()]*\))/)[0].trim(),
+      });
       if (cands.size > 3000) return;
     }
   };
   // candidates in the viewport now: finish their transitions, remember the attributes of the visible state
   const check = () => {
     let pending = 0;
+    let ci = 0;
     for (const el of cands) {
+      if ((++ci & 127) === 0 && Date.now() - t0 > budgetMs) break;
       if (!el.isConnected) continue;
       const r = el.getBoundingClientRect();
       if (r.bottom <= 0 || r.top >= innerHeight || r.width < 1) continue;
@@ -75,19 +85,37 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
       snaps.set(el, { cls: el.getAttribute('class'), style: el.getAttribute('style'), opacity: cs.opacity, transform: cs.transform, visibility: cs.visibility });
       if (!window.__sbRevealMap.has(el)) {
         const tf0 = initTf.get(el) || 'none';
+        const meta = initMeta.get(el) || {};
         let preset = 'fade-up';
-        const m = /^matrix\(([^)]+)\)$/.exec(tf0);
-        if (m) {
-          const p = m[1].split(',').map(Number);
-          const sx = Math.hypot(p[0], p[1]), tx = p[4] || 0, ty = p[5] || 0;
-          if (Math.abs(sx - 1) > 0.06 && sx < 1) preset = 'zoom-in';
-          else if (ty > 6) preset = 'fade-up';
-          else if (ty < -6) preset = 'fade-down';
-          else if (tx > 6) preset = 'fade-left';
-          else if (tx < -6) preset = 'fade-right';
-          else preset = 'fade-in';
+        let distance = 0;
+        if (/blur\(/i.test(meta.filter || '')) {
+          preset = 'blur-in';
+        } else {
+          const m = /^matrix\(([^)]+)\)$/.exec(tf0);
+          if (m) {
+            const p = m[1].split(',').map(Number);
+            const sx = Math.hypot(p[0], p[1]), tx = p[4] || 0, ty = p[5] || 0;
+            if (Math.abs(sx - 1) > 0.06 && sx < 1) preset = 'zoom-in';
+            else if (Math.abs(sx - 1) > 0.06 && sx > 1) preset = 'zoom-out';
+            else if (ty > 6) { preset = 'fade-up'; distance = Math.min(80, Math.round(Math.abs(ty))); }
+            else if (ty < -6) { preset = 'fade-down'; distance = Math.min(80, Math.round(Math.abs(ty))); }
+            else if (tx > 6) { preset = 'fade-left'; distance = Math.min(80, Math.round(Math.abs(tx))); }
+            else if (tx < -6) { preset = 'fade-right'; distance = Math.min(80, Math.round(Math.abs(tx))); }
+            else preset = 'fade-in';
+          } else {
+            preset = 'fade-in';
+          }
         }
-        window.__sbRevealMap.set(el, { preset, durationMs: 650, delayMs: 0 });
+        const liveDur = parseMs(cs.transitionDuration) || meta.dur || 650;
+        const liveDelay = parseMs(cs.transitionDelay) || meta.delay || 0;
+        const liveEase = (cs.transitionTimingFunction || meta.easing || '').split(/,\s*(?![^()]*\))/)[0].trim();
+        window.__sbRevealMap.set(el, {
+          preset,
+          durationMs: Math.min(2500, Math.max(150, liveDur)),
+          delayMs: Math.min(1500, liveDelay),
+          ...(liveEase && liveEase !== 'ease' ? { easing: liveEase } : {}),
+          ...(distance >= 8 ? { distance } : {}),
+        });
       }
     }
     return pending;
@@ -123,7 +151,8 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
       if (s.style === null) el.removeAttribute('style'); else el.setAttribute('style', s.style);
     }
     await frames();
-    for (const b of back) {
+    for (const b of back.slice(0, 500)) {
+      if (Date.now() - t0 > budgetMs + 4000) break;
       const { el, s } = b;
       finishOwn(el);
       let cs = getComputedStyle(el);
@@ -164,7 +193,7 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
 export function freezeMotionInPage() {
   if (document.getElementById('__sb-freeze')) return false;
   const st = document.createElement('style'); st.id = '__sb-freeze';
-  st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important;caret-color:transparent!important}html{scroll-behavior:auto!important}';
+  st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important;caret-color:transparent!important}html{scroll-behavior:auto!important}[data-sb-reveal]{opacity:1!important;transform:none!important;filter:none!important}';
   (document.head || document.documentElement).appendChild(st);
   return true;
 }
@@ -189,29 +218,38 @@ export async function waitAssetsInPage(ms = 12000) {
 export async function finishAnimationsInPage() {
   let n = 0;
   if (!window.__sbCapturedAnims) window.__sbCapturedAnims = [];
+  if (!window.__sbAnimTargets) window.__sbAnimTargets = new WeakMap();
   for (const a of document.getAnimations ? document.getAnimations() : []) {
     try {
       const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
-      if (a.effect && window.__sbCapturedAnims.length < 150) {
-        const kfs = a.effect.getKeyframes ? a.effect.getKeyframes().slice(0, 10) : [];
+      if (a.effect && window.__sbCapturedAnims.length < 200) {
+        const kfs = a.effect.getKeyframes ? a.effect.getKeyframes().slice(0, 16) : [];
         const target = a.effect.target;
         const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
-        window.__sbCapturedAnims.push({
+        const cls = target && typeof target.className === 'string' ? target.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+        const rec = {
           name: a.animationName || a.transitionProperty || a.id || 'web-anim',
           kind: a.animationName ? 'css-keyframes' : a.transitionProperty ? 'css-transition' : 'waapi',
           tag,
+          cls,
           duration: t ? Number(t.duration) || 0 : 0,
           delay: t ? Number(t.delay) || 0 : 0,
           easing: (t && t.easing) || 'ease',
           iterations: t ? (Number.isFinite(t.iterations) ? t.iterations : 'infinite') : 1,
+          direction: (t && t.direction) || 'normal',
+          fill: (t && t.fill) || 'none',
           keyframes: kfs.map((k) => {
             const o = { offset: k.offset, easing: k.easing };
-            for (const p of ['opacity', 'transform', 'translate', 'scale', 'rotate', 'filter', 'backgroundColor', 'color']) {
+            for (const p of ['opacity', 'transform', 'translate', 'scale', 'rotate', 'filter', 'backgroundColor', 'color', 'clipPath', 'boxShadow']) {
               if (k[p] !== undefined && k[p] !== '') o[p] = k[p];
             }
             return o;
           }),
-        });
+        };
+        window.__sbCapturedAnims.push(rec);
+        if (target && target.nodeType === 1 && rec.kind === 'waapi' && rec.duration > 0 && rec.keyframes.length >= 2 && !window.__sbAnimTargets.has(target)) {
+          window.__sbAnimTargets.set(target, rec);
+        }
       }
       if (a.playState === 'finished') continue;
       if (!t || !Number.isFinite(t.endTime) || t.endTime > 60000) continue;

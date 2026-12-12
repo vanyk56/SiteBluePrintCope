@@ -32,32 +32,44 @@ function repeatKids(ks) {
   const bc = Math.max(...cnt.values());
   return bc >= 3 && bc >= ks.length * 0.6;
 }
+const isContents = (n) => !!(n && n.s && n.s.display === 'contents');
+const effHeight = (n, depth = 0) => {
+  if (!n || n.sr || depth > 6) return 0;
+  if (n.r && n.r[3] >= 8) return n.r[3];
+  if (isContents(n)) {
+    let best = 0;
+    for (const k of kids(n)) { const h = effHeight(k, depth + 1); if (h > best) best = h; }
+    return best;
+  }
+  return 0;
+};
 export function detectSections(root, vh, info = null) {
   const memo = new Map();
   let container = root; const base = [];
   for (let d = 0; d < 10; d++) {
-    const ks = kids(container).filter((k) => k.r[3] >= 8 && !k.sr);
-    if (ks.length === 1 && !['header', 'footer', 'nav', 'section'].includes(ks[0].t) && ks[0].r[3] > vh * 0.5) { container = ks[0]; base.push(container); }
+    const ks = kids(container).filter((k) => effHeight(k) >= 8 && !k.sr);
+    if (ks.length === 1 && !['header', 'footer', 'nav', 'section'].includes(ks[0].t) && effHeight(ks[0]) > vh * 0.5) { container = ks[0]; base.push(container); }
     else break;
   }
   const wrapOf = new Map();
   const tiny = new Set();
-  let list = kids(container).filter((k) => { if (tinyKeep(k)) { tiny.add(k); return true; } return !k.sr && (k.r[3] >= 8 || ['header', 'nav'].includes(k.t)); });
-  for (let pass = 0; pass < 6; pass++) {
+  let list = kids(container).filter((k) => { if (tinyKeep(k)) { tiny.add(k); return true; } return !k.sr && (effHeight(k) >= 8 || ['header', 'nav'].includes(k.t)); });
+  for (let pass = 0; pass < 8; pass++) {
     let changed = false; const out = [];
     for (const n of list) {
       if (tiny.has(n)) { out.push(n); continue; }
-      const ks = kids(n).filter((k) => !k.sr && k.r[3] >= 8);
-      const big = ks.filter((k) => k.r[3] >= 120);
+      const ks = kids(n).filter((k) => !k.sr && effHeight(k) >= 8);
+      const big = ks.filter((k) => effHeight(k) >= 120);
       const semantic = ['header', 'footer', 'nav'].includes(n.t);
-      const singleUnwrap = !semantic && ks.length === 1 && ['main', 'article', 'div'].includes(n.t) && ['main', 'article', 'div', 'section'].includes(ks[0].t) && ks[0].r[3] >= 8;
+      const singleUnwrap = !semantic && ks.length === 1 && ['main', 'article', 'div'].includes(n.t) && ['main', 'article', 'div', 'section'].includes(ks[0].t) && effHeight(ks[0]) >= 8;
       const expand = !semantic && (
+        (isContents(n) && ks.length >= 1) ||
         singleUnwrap ||
         (ks.length >= 2 && (
           n.t === 'main' ||
           (n.t === 'section' && ks.filter((k) => k.t === 'section').length >= 2) ||
           (['div', 'article'].includes(n.t) && ks.some((k) => k.t === 'section')) ||
-          (['div', 'article'].includes(n.t) && n.r[3] > vh * 1.5 && big.length >= 2 && (!hasBox(n) || big.length >= 3)) ||
+          (['div', 'article'].includes(n.t) && effHeight(n) > vh * 1.5 && big.length >= 2 && (!hasBox(n) || big.length >= 3)) ||
           (['div', 'article'].includes(n.t) && ks.some((k) => ['header', 'footer', 'section', 'main'].includes(k.t)) && big.length >= 2) ||
           (['div', 'article', 'section', 'main', 'aside'].includes(n.t) && ks.length <= 12 && weightOf(n, memo) > HEAVY && !repeatKids(ks))
         ))

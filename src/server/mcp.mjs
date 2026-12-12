@@ -16,7 +16,9 @@ export const MCP_TOOLS = [
       properties: {
         url: { type: 'string', description: 'Website URL to clone (e.g. https://cursor.com)' },
         depth: { type: 'number', description: 'Link crawl depth (default: 1)', default: 1 },
-        maxPages: { type: 'number', description: 'Maximum pages to crawl (default: 1)', default: 1 },
+        maxPages: { type: 'number', description: 'Maximum pages/tabs to crawl (default: 5)', default: 5 },
+        pages: { type: 'string', description: 'Comma-separated explicit routes/tabs to clone (e.g. "/,/pricing,/about")' },
+        priorityOnly: { type: 'boolean', description: 'Crawl only seed, navigation links, and high-priority sitemap pages', default: false },
         outDir: { type: 'string', description: 'Output base directory (default: output)' },
         verify: { type: 'boolean', description: 'Run next build & visual verification (default: false for fast MCP calls)', default: false },
         llm: { type: 'boolean', description: 'Run LLM analysis (default: false)', default: false },
@@ -98,9 +100,11 @@ export async function handleMcpToolCall(name, args = {}) {
     const cliArgs = [
       start,
       '--depth', String(args.depth ?? 1),
-      '--max-pages', String(args.maxPages ?? 1),
+      '--max-pages', String(args.maxPages ?? 5),
       '--no-zip',
     ];
+    if (args.pages) cliArgs.push('--pages', String(args.pages));
+    if (args.priorityOnly) cliArgs.push('--priority-only');
     if (args.outDir) cliArgs.push('--out', String(args.outDir));
     if (!args.verify) cliArgs.push('--no-verify');
     if (!args.llm) cliArgs.push('--no-llm');

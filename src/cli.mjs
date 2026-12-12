@@ -228,6 +228,15 @@ export async function main(argv = process.argv.slice(2)) {
       if (opts.verbose) console.error(e);
       return 1;
     }
+    if (crawlSummary && crawlSummary.dryRun) {
+      console.log(color.bold(`\nНайдено маршрутов/вкладок (${crawlSummary.routes.length}):`));
+      for (const r of crawlSummary.routes) {
+        const tag = r.nav ? color.cyan('[nav]') : r.source === 'sitemap' ? color.dim('[sitemap]') : color.dim(`[${r.source}]`);
+        console.log(`  ${r.path.padEnd(36)} ${tag}${r.priority != null ? ` prio=${r.priority}` : ''}`);
+      }
+      console.log(color.dim(`\nЗапусти без --dry-run или выбери нужные через --pages ${crawlSummary.routes.slice(0, 5).map((r) => r.path).join(',')}\n`));
+      return 0;
+    }
   }
   return runPipeline(outDir, opts, { t0, crawlSummary, hooks });
 }

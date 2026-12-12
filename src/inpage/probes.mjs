@@ -97,7 +97,7 @@ export async function probeStateInPage({ interactive = [], budgetMs = 20000, dia
         const now = new Set(snap.lines);
         const added = snap.lines.filter((l) => !baseSet.has(l));
         const gone = base.lines.filter((l) => !now.has(l)); const removed = gone.length;
-        rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 4000) : '', added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
+        rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
       }
       await press(q(active.id)); await sleep(200);
       if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);

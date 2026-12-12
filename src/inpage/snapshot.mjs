@@ -12,6 +12,7 @@
 export function snapshotPage(opts = {}) {
   const t0 = Date.now();
   const MAX = opts.maxBytes || 40e6;
+  const BUDGET = opts.budgetMs || 25000;
   const FRAME_DEPTH = opts.frameDepth ?? 2;
   const res = []; const resIdx = new Map();
   const stats = { nodes: 0, shadowRoots: 0, closedShadowRoots: 0, canvases: 0, adoptedSheets: 0, cssomSheets: 0, inlinedSheets: 0, externalSheets: 0, frames: 0, jsFonts: 0, formFields: 0, truncated: false };
@@ -106,7 +107,7 @@ export function snapshotPage(opts = {}) {
   const RAW_SKIP = new Set(['script', 'noscript', 'base', 'template']);
   const kids = (p, depth) => { let out = ''; for (let n = p.firstChild; n; n = n.nextSibling) out += node(n, depth); return out; };
   function node(n, depth) {
-    if (size > MAX) { stats.truncated = true; return ''; }
+    if (size > MAX || ((stats.nodes & 255) === 0 && Date.now() - t0 > BUDGET)) { stats.truncated = true; return ''; }
     if (n.nodeType === 3) {
       const p = n.parentNode && n.parentNode.localName;
       const s = p === 'style' ? guardCss(n.data) : escT(n.data);
@@ -151,12 +152,14 @@ export function snapshotPage(opts = {}) {
       for (const k of ['srcset', 'sizes', 'loading', 'decoding', 'data-src', 'data-srcset', 'data-lazy-src']) drop.add(k);
     }
     if (tag === 'source' && el.parentElement && el.parentElement.localName === 'picture') return '';
-    if (tag === 'canvas') {
+    if (tag === 'canvas' && stats.canvases < 8 && (Date.now() - t0) < BUDGET * 0.7) {
       try {
-        const d = el.toDataURL('image/png');
-        if (d && d.length > 200 && d.length < 12e6) {
-          stats.canvases++;
-          over.style = `${cssUrls(el.getAttribute('style') || '', BASE, 'A').replace(/;?\s*$/, ';')}background:url("${d}") 0 0/100% 100% no-repeat;`;
+        if ((el.width || 0) * (el.height || 0) <= 4500000) {
+          const d = el.toDataURL('image/png');
+          if (d && d.length > 200 && d.length < 12e6) {
+            stats.canvases++;
+            over.style = `${cssUrls(el.getAttribute('style') || '', BASE, 'A').replace(/;?\s*$/, ';')}background:url("${d}") 0 0/100% 100% no-repeat;`;
+          }
         }
       } catch (e) {}
     }

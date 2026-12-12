@@ -17,6 +17,12 @@ export function buildGlobalsCss(site) {
     if (varsBlock) lines.push(varsBlock);
   }
 
+  // 1b. CSS @property rules (animated custom properties / gradient angles)
+  if (Array.isArray(t.cssProperties) && t.cssProperties.length) {
+    for (const pr of t.cssProperties) lines.push(String(pr).trim());
+    lines.push('');
+  }
+
   // 2. @font-face declarations (with unicode-range subsets preserved)
   const fonts = (site.crawl && site.crawl.fonts) || [];
   if (fonts.length) {
@@ -49,17 +55,17 @@ export function buildGlobalsCss(site) {
   for (const s of t.shadows || []) {
     if (s.name && s.value) lines.push(`  --shadow-${s.name}: ${s.value};`);
   }
-  if (t. animations && Array.isArray(t.animations)) {
+  if (t.animations && Array.isArray(t.animations)) {
     for (const a of t.animations) {
       if (a.name && a.value) lines.push(`  --animate-${a.name}: ${a.value};`);
     }
   }
 
-  // Keyframes used by components or declared in the site's CSS
+  // Keyframes used by components or declared in the site's CSS (keep ALL used keyframes without truncation)
   const kfMap = t.keyframes || {};
   const kfKeys = site.keyframesUsed && site.keyframesUsed.size
-    ? [...new Set([...site.keyframesUsed, ...Object.keys(kfMap).slice(0, 12)])]
-    : Object.keys(kfMap).slice(0, 15);
+    ? [...new Set([...site.keyframesUsed, ...Object.keys(kfMap).slice(0, 30)])]
+    : Object.keys(kfMap).slice(0, 30);
   for (const k of kfKeys) {
     if (kfMap[k]) {
       lines.push('  ' + String(kfMap[k]).trim().replace(/\n/g, '\n  '));
@@ -75,6 +81,10 @@ export function buildGlobalsCss(site) {
   }
 
   lines.push('}', '');
+
+  if (t.smoothScroll) {
+    lines.push('html {', '  scroll-behavior: smooth;', '}', '');
+  }
 
   // Sections are generated relative to the real computed style of <body> (skeleton: ctx.bodyEff), so body must carry
   // exactly that style — not a statistical "most common text colour" — and also the inherited font-size / line-height

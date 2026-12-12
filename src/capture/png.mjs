@@ -19,7 +19,7 @@ export async function cropRows(img, y, h) {
   if (y1 - y0 < 2) return null;
   const out = new PNG({ width: img.width, height: y1 - y0 });
   img.data.copy(out.data, 0, y0 * img.width * 4, y1 * img.width * 4);
-  return PNG.sync.write(out);
+  return PNG.sync.write(out, { deflateLevel: 1, filterType: 0 });
 }
 
 /** box-filter downscale of rows [sy, sy+sh) to width dw → PNG buffer (white background under transparency) */
@@ -40,7 +40,7 @@ async function downscale(img, sy, sh, dw) {
       const o = (y * dw + x) * 4; dst[o] = r / n; dst[o + 1] = g / n; dst[o + 2] = b / n; dst[o + 3] = 255;
     }
   }
-  return PNG.sync.write(out, { colorType: 2 });
+  return PNG.sync.write(out, { colorType: 2, deflateLevel: 1, filterType: 0 });
 }
 
 /**
