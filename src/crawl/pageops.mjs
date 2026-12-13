@@ -6,7 +6,40 @@ import { log } from '../log.mjs';
 import { decodePng, cropRows } from '../capture/png.mjs';
 import { forceLazyInPage, autoScrollInPage, finishAnimationsInPage, waitAssetsInPage, freezeMotionInPage, unfreezeMotionInPage } from '../inpage/prepare.mjs';
 
-export async function settle(page, ms = 8000) { try { await page.waitForLoadState('networkidle', { timeout: ms }); } catch {} }
+// DOM quiet time, independent of long polling, streams and background analytics.
+// Ignore style-only animation ticks. Recheck visible images on each poll (late srcset swaps).
+export async function settle(page, ms = 8000) {
+  const budgetMs = Math.max(0, Math.min(ms, 3200));
+  let deadline;
+  try {
+    const ready = page.evaluate((budget) => new Promise((resolve) => {
+      const start = performance.now();
+      let changed = start;
+      const observer = new MutationObserver(() => { changed = performance.now(); });
+      observer.observe(document, { subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ['src', 'srcset', 'hidden', 'open'] });
+      const timer = setInterval(() => {
+        const now = performance.now();
+        if (now - start < budget) {
+          if (now - changed < 650 || document.fonts?.status === 'loading') return;
+          if (document.scripts.length && (document.body?.innerText.length || 0) < 180 &&
+              (now - start < 1100 || document.readyState !== 'complete' || document.querySelector('[aria-busy=true], [data-loading=true], [class*=skeleton i]'))) return;
+          for (const img of document.images) {
+            if (img.complete) continue;
+            const r = img.getBoundingClientRect();
+            if (r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) return;
+          }
+        }
+        observer.disconnect();
+        clearInterval(timer);
+        resolve(now - start >= budget ? 'timeout' : 'stable');
+      }, 50);
+    }), budgetMs);
+    // Browser timers may be starved by the site's main thread.
+    return await Promise.race([ready, new Promise(r => { deadline = setTimeout(() => r('timeout'), budgetMs + 100); })]);
+  } catch { return 'navigation'; }
+  finally { clearTimeout(deadline); }
+}
 
 const ACCEPT = '^(accept|accept all|accept all cookies|accept cookies|allow all|allow cookies|agree|i agree|i accept|got it|ok|okay|understood|continue|принять|принять все|принять всё|согласен|согласна|согласиться|хорошо|понятно|ок|разрешить|разрешить все|akzeptieren|alle akzeptieren|accepter|tout accepter|aceptar|aceptar todo|accetta|accetta tutto|aceitar|zgadzam się)$';
 export async function dismissCookies(page) {
@@ -198,7 +231,7 @@ export async function probeHover(page, interactive, { max = 36, budgetMs = 15000
 }
 
 // Hover-revealed menus (dropdowns / mega-menus) in header & nav: hosts that contain a hidden block with links.
-export async function probeDropdowns(page, dir, slug, { max = 10 } = {}) {
+export async function probeDropdowns(page, dir, slug, { max = 10, portals = true, clicks = true } = {}) {
   const out = [];
   let hosts = [];
   try {
@@ -235,12 +268,94 @@ export async function probeDropdowns(page, dir, slug, { max = 10 } = {}) {
         try {
           const vp = page.viewportSize(); const pad = 16;
           const clip = { x: Math.max(0, info.box.x - pad), y: Math.max(0, info.box.y - pad) }; clip.width = Math.min(vp.width - clip.x, info.box.x2 - info.box.x + pad * 2); clip.height = Math.min(vp.height - clip.y, info.box.y2 - info.box.y + pad * 2);
-          if (clip.width > 20 && clip.height > 20) { const f = path.join(dir, `${slug}-dropdown-${h.i + 1}.png`); await ensureDir(dir); await page.screenshot({ path: f, clip }); shot = f; }
+          if (dir && clip.width > 20 && clip.height > 20) { const f = path.join(dir, `${slug}-dropdown-${h.i + 1}.png`); await ensureDir(dir); await page.screenshot({ path: f, clip }); shot = f; }
         } catch {}
         out.push({ label: h.label, text: info.text, links: info.links, style: info.style, screenshot: shot });
       }
       await page.mouse.move(1, 1); await sleep(80);
     } catch (e) { log.debug('dropdown', h.i, String(e.message).split('\n')[0]); }
+  }
+  // Portals may mount outside <header>, or reuse a hidden floating node.
+  if (!portals || out.length >= max) return out;
+  await page.evaluate(() => scrollTo({top:0,behavior:'instant'})).catch(() => {});
+  const triggers = await page.evaluate((dry) => {
+    const nodes = document.querySelectorAll(':is(header,nav,[role=banner],[role=navigation]) :is(button,[role=button],[aria-haspopup])');
+    if (dry) [...nodes].forEach((el,i) => { if (!el.hasAttribute('data-sb-id')) el.dataset.sbId = String(100000+i); });
+    return [...nodes].filter(el => el.hasAttribute('data-sb-id') && !el.closest('a[href],form') && !el.disabled &&
+      el.getClientRects().length && el.getBoundingClientRect().top < 300 && !el.matches('[role=tab],[role=switch]'))
+      .map(el => ({ id: Number(el.dataset.sbId), label: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0,80),
+        menu: el.matches('[aria-haspopup=menu],[aria-expanded],[aria-controls],[data-state=closed]') || !!el.querySelector('svg') }));
+  }, !dir).catch(() => []);
+  const inspect = (before) => page.evaluate((before) => {
+    const visible = el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth &&
+        el.checkVisibility({opacityProperty:true,visibilityProperty:true}) && !el.closest('[aria-hidden=true]');
+    };
+    const links = [...document.querySelectorAll('a[href]')].filter(a => /^https?:/.test(a.href) && visible(a));
+    if (before) { window.__sbMenuLinks = new Map(links.map(a => [a,a.href])); return; }
+    const fresh = links.filter(a => window.__sbMenuLinks?.get(a) !== a.href);
+    const panels = new Map();
+    for (const a of fresh) {
+      for (let p = a.parentElement; p && p !== document.body; p = p.parentElement) {
+        const c = getComputedStyle(p);
+        if (p.parentElement !== document.body && !p.matches('[role=menu],[role=listbox],[data-radix-navigation-menu-viewport], [popover]') &&
+            !['absolute','fixed'].includes(c.position)) continue;
+        if (p.matches('header,main,footer,[role=banner]') || p.querySelector('header,main,footer')) break;
+        if (!panels.has(p)) panels.set(p, []);
+        panels.get(p).push(a);
+      }
+    }
+    const [panel, items] = [...panels].sort((a,b) => b[1].length-a[1].length)[0] || [];
+    if (!panel || items.length < 2) return null;
+    const cs = getComputedStyle(panel);
+    return { portal:true, links:items.slice(0,60).map(a => ({href:a.href,text:(a.innerText || a.getAttribute('aria-label') || a.href).trim().slice(0,128)})),
+      text:panel.innerText.slice(0,3000), style:{bg:cs.backgroundColor, color:getComputedStyle(items[0]).color,
+        shadow:cs.boxShadow, radius:cs.borderRadius, width:Math.round(panel.getBoundingClientRect().width)} };
+  }, before);
+  const started = Date.now();
+  for (const {id,label,menu} of triggers.slice(0,12)) {
+    if (Date.now() - started > 7000 || out.length >= max) break;
+    if (!label || DANGER.test(label) || /theme|mode|search|sign |log in|start|demo|contact|download|язык|тем[уа]/i.test(label) || out.some(d => d.label === label)) continue;
+    const trigger = page.locator('[data-sb-id="' + id + '"]').first();
+    let clicked = false;
+    try {
+      await inspect(true);
+      // Give delayed hover handlers time to mount before a click can close the panel again.
+      const expanded = () => trigger.getAttribute('aria-expanded',{timeout:300}).then(v => v === 'true', () => false);
+      const readPanel = async () => {
+        await sleep(260);
+        let panel = await inspect(false);
+        if (!panel && (menu || await expanded())) {
+          await sleep(330);
+          panel = await inspect(false);
+        }
+        return panel;
+      };
+      await trigger.hover({timeout:1500});
+      let result = await readPanel();
+      if (!result && clicks && !await expanded() && (menu || /products?|platform|solutions?|resources?|developers?|company|learn|more|menu|продукт|решения|ресурсы|меню/i.test(label))) {
+        await trigger.click({timeout:1100});
+        clicked = true;
+        result = await readPanel();
+      }
+      if (result) {
+        let screenshot = null;
+        if (dir) {
+          await ensureDir(dir);
+          const file = path.join(dir, slug + '-portal-' + id + '.png');
+          if (await page.screenshot({path:file,timeout:2500}).catch(() => null)) screenshot = file;
+        }
+        out.push({...result, label, triggerId:id, screenshot});
+      }
+    } catch (e) { log.debug('menu',id,String(e.message).split('\n')[0]); }
+    finally {
+      await page.mouse.move(1,1).catch(() => {});
+      await page.keyboard.press('Escape').catch(() => {});
+      await sleep(130);
+      if (clicked && await trigger.getAttribute('aria-expanded',{timeout:300}).catch(() => null) === 'true')
+        await trigger.click({timeout:400}).catch(() => {});
+    }
   }
   return out;
 }
@@ -287,6 +402,7 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
     const baseSet = new Set(base.lines);
     const active = tabs.find((t) => t.active) || tabs[0];
     const rec = { group: g, labels: tabs.map((t) => t.text), active: active.text, heuristic: !!active.heur, baseHeads: base.heads.slice(0, 300), items: [] };
+    const originalPanel = await page.evaluate(id => window.__sb?.tabPanel(id), active.id).catch(() => null);
     let navigatedAway = false;
     for (const t of tabs.slice(0, 16)) {
       if (Date.now() - t0 > budgetMs) break;
@@ -297,7 +413,7 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
           if (clk === false) { navigatedAway = true; break; }
           await sleep(260);
         }
-        const p = await page.evaluate((id) => window.__sb && window.__sb.tabPanel ? window.__sb.tabPanel(id) : null, t.id).catch(() => null);
+        const p = t === active ? originalPanel : await page.evaluate((id) => window.__sb && window.__sb.tabPanel ? window.__sb.tabPanel(id) : null, t.id).catch(() => null);
         const snap = t === active ? base : await region();
         if (!snap) continue;
         const now = new Set(snap.lines);
@@ -308,7 +424,7 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
           label: (p && p.label) || t.text,
           active: t === active,
           panel: p && p.text ? p.text.slice(0, 5000) : '',
-          panelImages: p && Array.isArray(p.images) ? p.images : undefined,
+          panelId: p?.panelId, panelDom: p?.dom, panelImages: p && Array.isArray(p.images) ? p.images : undefined,
           added: added.join('\n').slice(0, 5000),
           addedLines: added.length,
           removed,
@@ -324,7 +440,7 @@ export async function probeInteractions(page, interactive, { budgetMs = 25000 } 
       return res;
     }
     if (active) { try { await page.locator(`[data-sb-id="${active.id}"]`).first().click({ timeout: 1500, force: true }); await sleep(200); } catch {} }
-    if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);
+    if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel || x.panelImages?.length || x.panelDom))) res.tabGroups.push(rec);
   }
   // aria-expanded accordions / dropdowns
   for (const x of interactive.filter((i) => i.kind === 'expand' && i.expanded === 'false').slice(0, 24)) {
@@ -411,9 +527,23 @@ export async function probeDialogs(page, interactive, dir, slug, { max = 8, budg
 // canvas / WebGL: element screenshot with everything else hidden -> static fallback image for the clone
 export async function snapshotCanvases(page, media, fileFor, { max = 4 } = {}) {
   const out = [];
-  const list = (media || []).map((m, i) => ({ m, i })).filter(({ m }) => m.type === 'canvas' && m.w >= 80 && m.h >= 40).slice(0, max);
-  for (const { i } of list) {
+  const list = (media || []).map((m, i) => ({ m, i })).filter(({ m }) => (m.type === 'canvas' || (m.type === 'video' && !m.poster) || (m.type === 'iframe' && m.sameOrigin)) && m.w >= 40 && m.h >= 30).slice(0, max);
+  for (const { i, m } of list) {
+    const loc = page.locator(`[data-sb-media="${i}"]`).first();
+    let playback;
     try {
+      if (m.type === 'iframe' && !await loc.evaluate(el => !!el.contentDocument, null, {timeout: 500})) continue;
+      if (m.type === 'video') {
+        playback = await loc.evaluate(async el => {
+          const prev = { time: el.currentTime, paused: el.paused };
+          el.pause();
+          if (el.readyState >= 1 && el.currentTime > 0) el.currentTime = 0;
+          else if (el.readyState === 0) el.preload = 'auto';
+          for (let n = 0; n < 20 && (el.seeking || el.readyState < 2); n++) await new Promise(r => setTimeout(r, 50));
+          return { ...prev, ready: el.readyState >= 2 };
+        }, null, {timeout: 1500});
+        if (!playback.ready) continue;
+      }
       await page.evaluate((i) => {
         const el = document.querySelector('[data-sb-media="' + i + '"]'); if (!el) return;
         const st = document.createElement('style'); st.id = '__sb_cv';
@@ -425,8 +555,13 @@ export async function snapshotCanvases(page, media, fileFor, { max = 4 } = {}) {
       await ensureDir(path.dirname(file));
       await page.locator(`[data-sb-media="${i}"]`).first().screenshot({ path: file, omitBackground: true, timeout: 8000 });
       out.push({ index: i, file });
-    } catch (e) { log.debug('canvas', i, String(e.message).split('\n')[0]); }
-    finally { await page.evaluate(() => { const st = document.getElementById('__sb_cv'); if (st) st.remove(); }).catch(() => {}); }
+    } catch (e) { log.debug(m.type, i, String(e.message).split('\n')[0]); }
+    finally {
+      if (playback) await loc.evaluate((el, prev) => {
+        if (prev.time) el.currentTime = prev.time;
+        if (!prev.paused) el.play().catch(() => {});
+      }, playback, {timeout:500}).catch(() => {});
+      await page.evaluate(() => { const st = document.getElementById('__sb_cv'); if (st) st.remove(); }).catch(() => {}); }
   }
   return out;
 }

@@ -111,3 +111,19 @@ export function parseCspSummary(headerVal) {
   }
   return { directives: Object.keys(dirs), restrictive };
 }
+
+// A matching label alone never authorizes a host. Require an actual HTTP redirect
+// from the seed or two distinct source paths before accepting a new origin.
+export function redirectTracker(start) {
+  const paths = new Map();
+  const brand = (u) => /^([a-z0-9-]+)\.[a-z]{2,}$/.exec(u.hostname.replace(/^www\./, ''))?.[1];
+  const seed = new URL(start);
+  return (source, target, isSeed) => {
+    const u = new URL(target);
+    if (!brand(seed) || brand(seed) !== brand(u) || u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+    if (!paths.has(u.origin)) paths.set(u.origin, new Set());
+    const seen = paths.get(u.origin);
+    seen.add(new URL(source).pathname);
+    return isSeed || seen.size >= 2;
+  };
+}

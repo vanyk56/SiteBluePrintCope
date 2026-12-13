@@ -11,7 +11,7 @@ import { ApiSniffer } from './capture/network.mjs';
 import { SnapshotStore } from './capture/snapshot.mjs';
 import { trackerOf, scanText, mergeTrackers } from './sanitize/trackers.mjs';
 import { loadRobots, sitemapEntries } from './crawl/robots.mjs';
-import { rankCrawlCandidates, isEligibleCandidate, passesUrlFilters, parseExplicitPages, splitListOpt, parseCspSummary } from './crawl/policy.mjs';
+import { redirectTracker, rankCrawlCandidates, isEligibleCandidate, passesUrlFilters, parseExplicitPages, splitListOpt, parseCspSummary } from './crawl/policy.mjs';
 import * as ops from './crawl/pageops.mjs';
 import { parseSize } from './config.mjs';
 import { log, color } from './log.mjs';
@@ -73,28 +73,57 @@ export async function crawl(startUrl, opts, outDir) {
     log.info(`robots.txt: ${robots.status === 200 ? `${robots.rules} правил${robots.delay ? `, crawl-delay ${robots.delay}s` : ''}` : 'нет (' + robots.status + ')'}`);
     if (!robots.allowed(start)) { await browser.close(); throw new Error('robots.txt запрещает обход этой страницы. Если это твой сайт или у тебя есть права — запусти с --ignore-robots'); }
   } else log.warn('robots.txt игнорируется (--ignore-robots)');
-  const delay = Math.max(opts.delay || 0, robots && robots.delay ? Math.min(10, robots.delay) * 1000 : 0);
+  let delay = Math.max(opts.delay || 0, robots && robots.delay ? Math.min(10, robots.delay) * 1000 : 0);
 
   const allowList = splitListOpt(opts.allowUrl);
   const blockList = splitListOpt(opts.blockUrl);
   const explicitPages = parseExplicitPages(opts.pages, origin);
-  const effectiveMaxPages = explicitPages.length ? Math.max(opts.maxPages || 15, explicitPages.length + 1) : (opts.maxPages || 15);
+  const effectiveMaxPages = explicitPages.length ? Math.max(opts.maxPages || 15, new Set([start, ...explicitPages]).size) : (opts.maxPages || 15);
   const candidates = new Map();
+  const finals = new Set();
   let order = 0;
   const skipped = [];
   const cspFindings = [];
   const hoverSeen = new Set(); // hover signatures probed so far (shared across pages)
   const dialogSeen = new Set(); // buttons already clicked by the overlay probe (header buttons repeat on every page)
+  const track = redirectTracker(start);
+  let canonical = origin, canonicalRules = robots, adoption;
+  const inScope = (url) => sameSite(url, start, opts.subdomains) || sameSite(url, canonical, opts.subdomains);
+  async function checkRedirect(it, response, url) {
+    if (!inScope(url) && response?.request().redirectedFrom() && normalizeUrl(response.url()) === url &&
+        track(it.url, url, it.isSeed)) {
+      adoption ||= (async () => {
+        const host = new URL(url).origin;
+        canonicalRules = opts.robots ? await loadRobots(ctxD.request, host) : null;
+        canonical = host;
+        delay = Math.max(delay, Math.min(10, canonicalRules?.delay || 0) * 1000);
+        log.info('Канонический адрес: ' + host);
+        for (const ep of explicitPages) if (sameSite(ep, host, false))
+          enqueue(ep, 1, 0, 'pages-opt', { isExplicit: true, isNavigation: true });
+        if (it.isSeed && opts.sitemap && effectiveMaxPages > 1 && (opts.depth || opts.dryRun)) {
+          const entries = await sitemapEntries(ctxD.request, [...(canonicalRules?.sitemaps || []), host + '/sitemap.xml'], effectiveMaxPages * 15);
+          sitemapCount += entries.length;
+          for (const e of entries) enqueue(e.url, 1, 5, 'sitemap', { sitemapPriority: e.priority, inboundLinks: 0 });
+        }
+      })();
+      await adoption;
+    }
+    if (!inScope(url)) return false;
+    const rules = sameSite(url, start, opts.subdomains) ? robots : canonicalRules;
+    if (rules && !rules.allowed(url)) return false;
+    if (url !== it.url && !it.isSeed && !it.isExplicit && !passesUrlFilters(url, allowList, blockList)) return false;
+    return !SKIP_RE.test(url);
+  }
   const enqueue = (u, depth, prio, from, extra = {}) => {
     const url = normalizeUrl(u);
-    if (!url) return;
-    if (!sameSite(url, start, opts.subdomains)) return;
+    if (!url || finals.has(url)) return;
+    if (!inScope(url)) return;
     if (!isHtmlLike(url) || SKIP_RE.test(url)) return;
     if (!extra.isSeed && !extra.isExplicit && !passesUrlFilters(url, allowList, blockList)) {
       if (!candidates.has(url)) skipped.push({ url, reason: 'url-filter' });
       return;
     }
-    if (robots && !robots.allowed(url)) {
+    if ((sameSite(url, start, opts.subdomains) ? robots : canonicalRules)?.allowed(url) === false) {
       if (!candidates.has(url)) skipped.push({ url, reason: 'robots.txt' });
       return;
     }
@@ -129,7 +158,7 @@ export async function crawl(startUrl, opts, outDir) {
   }
 
   // ---------- workers ----------
-  const pages = []; const finals = new Set(); const tplCount = new Map(); const slugs = new Set();
+  const pages = []; const tplCount = new Map(); const slugs = new Set();
   let active = 0;
   const pickNext = () => {
     const ready = [...candidates.values()]
@@ -168,7 +197,7 @@ export async function crawl(startUrl, opts, outDir) {
         }
         if (res.status() >= 300 || url.startsWith('data:')) return;
         if (rt === 'stylesheet') pending.push(res.text().then((t) => { if (!css.has(url) && t.length < 5e6) css.set(url, t); }).catch(() => {}));
-        else if (opts.assets !== false && (rt === 'image' || rt === 'font')) {
+        else if (opts.assets !== false && (rt === 'image' || rt === 'font' || (rt === 'media' && res.status() === 200 && +res.headers()['content-length'] > 0 && +res.headers()['content-length'] <= assets.limit('media')))) {
           const len = +(res.headers()['content-length'] || 0); if (len > assets.maxBytes) return;
           pending.push(res.body().then((b) => assets.offer(url, b, res.headers()['content-type'])).catch(() => {}));
         }
@@ -204,6 +233,14 @@ export async function crawl(startUrl, opts, outDir) {
     } catch { return []; }
   }
 
+  async function captureMedia(page, raw, slug) {
+    if (!opts.assets || !raw.media?.length) return;
+    const shots = await ops.snapshotCanvases(page, raw.media, i => path.join(outDir, 'project', 'public', 'images',
+      `${raw.media[i].type}-${slug}-${i + 1}.png`), {max: 10});
+    for (const c of shots) raw.media[c.index].snapshot = '/images/' + path.basename(c.file);
+    if (shots.length) await page.evaluate(() => scrollTo({top:0,behavior:'instant'})).catch(() => {});
+  }
+
   async function processMobile(ctxM, url, slug, first) {
     const page = await ctxM.newPage();
     page.__sbRef = { slug, url, view: 'mobile' };
@@ -231,6 +268,7 @@ export async function crawl(startUrl, opts, outDir) {
       }
       const llm = full && opts.llm !== false ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-mobile'), { width: 520, maxH: 2000, max: 2, dpr: 2 }) : [];
       let burger = null;
+      await captureMedia(page, raw, slug + '-mobile');
       if (first && opts.interactions) { burger = await ops.probeBurger(page, path.join(shotDir, 'mobile', slug + '-menu.png')); if (burger) burger.screenshot = rel(burger.screenshot); }
       return { raw, finalUrl: page.url(), screenshot: full ? rel(full.file) : null, llm: llm.map((s) => ({ ...s, file: rel(s.file) })), burger };
     } catch (e) { log.warn(`Мобильная версия ${url}: ${errMsg(e)}`); return null; }
@@ -259,10 +297,11 @@ export async function crawl(startUrl, opts, outDir) {
       if (status >= 400) log.warn(`Стартовая страница ответила HTTP ${status} — продолжаю`);
       mark('goto');
       await ops.settle(page, 8000);
-      mark('networkidle');
+      mark('settle');
       const finalUrl = normalizeUrl(page.url()) || it.url;
       if (finals.has(finalUrl)) { skipped.push({ url: it.url, reason: 'дубль после редиректа → ' + finalUrl }); return null; }
-      if (it.depth > 0 && !sameSite(finalUrl, start, opts.subdomains)) { skipped.push({ url: it.url, reason: 'редирект на другой сайт' }); return null; }
+      if (!await checkRedirect(it, resp, finalUrl)) { skipped.push({ url: it.url, reason: 'редирект за пределы разрешённых страниц' }); return null; }
+      if (finals.has(finalUrl)) return null; // another worker completed adoption while we waited
       finals.add(finalUrl);
       let slug = pageSlug(finalUrl); { const b = slug; let i = 2; while (slugs.has(slug)) slug = `${b}-${i++}`; } slugs.add(slug);
       ref.slug = slug;
@@ -296,23 +335,22 @@ export async function crawl(startUrl, opts, outDir) {
         secShots = await ops.sectionShots(page, sections, path.join(shotDir, 'sections', slug), slug, { fullFile: full && full.file }); mark('section-shots');
         await ops.unfreezeMotion(page);
       }
-      if (opts.assets && (raw.media || []).some((m) => m.type === 'canvas')) {
-        const cv = await ops.snapshotCanvases(page, raw.media, (i) => path.join(outDir, 'project', 'public', 'images', `canvas-${slug}-${i + 1}.png`));
-        for (const c of cv) raw.media[c.index].snapshot = '/images/' + path.basename(c.file);
-        mark('canvas');
-      }
+      await captureMedia(page, raw, slug); mark('media');
       const llmDesktop = full && opts.llm !== false ? await sheets.make(full.file, path.join(shotDir, 'llm', slug + '-desktop'), { width: 1000, maxH: 1800, max: 4 }) : []; mark('llm-sheets');
       const probes = { hover: [], dropdowns: [], tabs: [], expand: [], details: [] };
       await page.bringToFront().catch(() => {});
       if (opts.hover) {
         probes.hover = await ops.probeHover(page, raw.interactive || [], { skip: hoverSeen });
-        probes.dropdowns = (await ops.probeDropdowns(page, path.join(shotDir, 'interactions'), slug)).map((d) => ({ ...d, screenshot: rel(d.screenshot) }));
+        probes.dropdowns = (await ops.probeDropdowns(page, path.join(shotDir, 'interactions'), slug, { clicks: opts.interactions })).map((d) => ({ ...d, screenshot: rel(d.screenshot) }));
       }
       mark('hover');
-      if (opts.interactions) Object.assign(probes, await ops.probeInteractions(page, raw.interactive || [])); mark('interactions');
-      if (opts.interactions) { probes.dialogs = (await ops.probeDialogs(page, raw.interactive || [], path.join(shotDir, 'interactions'), slug, { skip: dialogSeen })).map((d) => ({ ...d, screenshot: rel(d.screenshot) })); mark('dialogs'); }
+      const controls = (raw.interactive || []).filter(x => !/theme|dark mode|light mode|сменить тему/i.test(x.text) && !probes.dropdowns.some(d => d.triggerId === x.id));
+      if (opts.interactions) Object.assign(probes, await ops.probeInteractions(page, controls)); mark('interactions');
+      if (opts.interactions) { probes.dialogs = (await ops.probeDialogs(page, controls, path.join(shotDir, 'interactions'), slug, { skip: dialogSeen })).map((d) => ({ ...d, screenshot: rel(d.screenshot) })); mark('dialogs'); }
+      if (opts.interactions) probes.theme = await page.evaluate(() => window.__sb?.theme?.()).catch(() => null);
       await cap.flush();
-      await saveRawAssets(raw, assets, fonts, { timeoutMs: 90000 }); mark('save-assets');
+      const panelImages = (probes.tabGroups || []).flatMap(group => group.items.flatMap(item => item.panelImages || []));
+      await saveRawAssets(raw, assets, fonts, { timeoutMs: 90000, panelImages }); mark('save-assets');
       const mobile = c.m ? await processMobile(c.m, finalUrl, slug, pages.length === 0 || it.depth === 0) : null; mark('mobile');
       if (mobile && mobile.raw && opts.assets !== false) { await saveRawAssets(mobile.raw, assets, fonts, { timeoutMs: 90000 }); mark('mobile-assets'); }
       const rec = {
@@ -366,8 +404,9 @@ export async function crawl(startUrl, opts, outDir) {
     if (opts.dryRun) {
       const p = await ctxD.newPage();
       try {
-        await p.goto(start, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
+        const response = await p.goto(start, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
         await ops.settle(p, 5000);
+        if (!await checkRedirect({ url: start, isSeed: true }, response, normalizeUrl(p.url()))) throw Error('Редирект за пределы разрешённых страниц');
         const found = await p.evaluate(() => {
           const out = [];
           for (const a of document.querySelectorAll('a[href]')) {
@@ -382,13 +421,15 @@ export async function crawl(startUrl, opts, outDir) {
           return out;
         });
         const prio = { header: 0, nav: 0, main: 1, footer: 2 };
+        if (opts.hover) for (const d of await ops.probeDropdowns(p, null, 'index', { clicks: false }))
+          for (const l of d.links || []) found.push({href:l.href, area:'nav'});
         for (const l of found) enqueue(l.href, 1, prio[l.area] ?? 1, 'index', { isNavigation: l.area === 'header' || l.area === 'nav' });
       } finally { await p.close().catch(() => {}); }
       const ranked = [...candidates.values()]
         .filter((c) => isEligibleCandidate(c, { maxDepth: opts.depth, priorityOnly: !!opts.priorityOnly }))
         .sort(rankCrawlCandidates)
         .slice(0, effectiveMaxPages);
-      return { dryRun: true, start, origin, sitemapCount, routes: ranked.map((c) => ({ url: c.url, path: new URL(c.url).pathname + new URL(c.url).search, depth: c.depth, nav: c.isNavigation, priority: c.sitemapPriority ?? null, source: c.from || 'seed' })), skipped };
+      return { dryRun: true, start, origin: canonical, sitemapCount, routes: ranked.map((c) => ({ url: c.url, path: new URL(c.url).pathname + new URL(c.url).search, depth: c.depth, nav: c.isNavigation, priority: c.sitemapPriority ?? null, source: c.from || 'seed' })), skipped };
     }
     // first page alone (it discovers the navigation), then parallel workers
     const first = pickNext();
@@ -437,7 +478,7 @@ export async function crawl(startUrl, opts, outDir) {
   const trackers = { found: mergeTrackers(pageTrackers), blocked: [...blocked.values()].sort((a, b) => b.count - a.count) };
   if (trackers.found.length || trackers.blocked.length) log.info(`Трекеры/виджеты (не попадут в клон): ${[...new Set([...trackers.found.map((t) => t.name), ...trackers.blocked.map((t) => t.name)])].slice(0, 8).join(', ')}`);
   const summary = {
-    start, origin, startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0,
+    start, origin: canonical, startedAt: new Date(t0).toISOString(), durationMs: Date.now() - t0,
     options: { depth: opts.depth, maxPages: effectiveMaxPages, perTemplate: opts.perTemplate, priorityOnly: !!opts.priorityOnly, viewport: `${desk.width}x${desk.height}`, mobileViewport: opts.mobile ? `${mobV.width}x${mobV.height}` : null, robots: !!opts.robots },
     robots: robots ? { status: robots.status, rules: robots.rules, delay: robots.delay, sitemaps: robots.sitemaps, aiBlocked: robots.aiBlocked } : { ignored: true, aiBlocked: robotsInfo.aiBlocked }, sitemapCount,
     pages: pages.map(({ links, ...p }) => p), skipped: skipped.slice(0, 500), css: cssIndex,

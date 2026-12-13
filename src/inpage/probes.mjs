@@ -88,19 +88,20 @@ export async function probeStateInPage({ interactive = [], budgetMs = 20000, dia
       const baseSet = new Set(base.lines);
       const active = tabs.find((t) => t.active) || tabs[0];
       const rec = { group: g, labels: tabs.map((t) => t.text), active: active.text, heuristic: !!active.heur, baseHeads: base.heads.slice(0, 300), items: [] };
+      const originalPanel = sb.tabPanel(active.id);
       for (const t of tabs.slice(0, 16)) {
         if (over()) break;
         if (t !== active) { if (!(await press(q(t.id)))) break; await sleep(260); }
-        const p = sb.tabPanel(t.id);
+        const p = t === active ? originalPanel : sb.tabPanel(t.id);
         const snap = t === active ? base : sb.region(ids);
         if (!snap) continue;
         const now = new Set(snap.lines);
         const added = snap.lines.filter((l) => !baseSet.has(l));
         const gone = base.lines.filter((l) => !now.has(l)); const removed = gone.length;
-        rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
+        rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelId: p?.panelId, panelDom: p?.dom, panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
       }
       await press(q(active.id)); await sleep(200);
-      if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);
+      if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel || x.panelImages?.length || x.panelDom))) res.tabGroups.push(rec);
     }
 
     // ---------- aria-expanded accordions ----------

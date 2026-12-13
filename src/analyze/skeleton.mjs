@@ -1,3 +1,4 @@
+import { panelJsx } from '../output/panels.mjs';
 // Renders a detected section as a ready-to-use Next.js/React component (TSX) with Tailwind classes:
 // exact texts, local asset paths, mobile-first responsive classes, hover states, repeated items -> data + .map().
 import { kids, textOf, walkTree } from './tree.mjs';
@@ -22,11 +23,11 @@ export function expectedDisplay(t) {
 const DISPLAY_CLS = { flex: 'flex', 'inline-flex': 'inline-flex', grid: 'grid', 'inline-grid': 'inline-grid', block: 'block', 'inline-block': 'inline-block', inline: 'inline', contents: 'contents', 'list-item': 'list-item', table: 'table', 'table-row': 'table-row', 'table-cell': 'table-cell', 'flow-root': 'flow-root', 'table-row-group': 'table-row-group', 'table-header-group': 'table-header-group', 'table-footer-group': 'table-footer-group', 'table-caption': 'table-caption' };
 const KNOWN = new Set('a abbr address article aside b blockquote button caption cite code dd del details dfn div dl dt em fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr i input ins kbd label legend li main mark nav ol optgroup option p pre q s samp section select small span strong sub summary sup table tbody td textarea tfoot th thead time tr u ul var picture dialog menu search hgroup address progress meter output'.split(' '));
 const VOID = new Set(['input', 'hr', 'img']);
-const ORDER = ['display', 'position', 'inset', 'z', 'counters', 'float', 'clear', 'flexDir', 'flexWrap', 'justify', 'items', 'gridCols', 'gridAreas', 'autoRows', 'autoCols', 'gridFlow', 'area', 'colSpan', 'rowSpan', 'flex', 'self', 'order', 'w', 'h', 'maxW', 'minW', 'maxH', 'minH', 'm', 'p', 'gap',
-  'fontFamily', 'fontSize', 'fontWeight', 'tracking', 'italic', 'textAlign', 'textTransform', 'whitespace', 'textColor', 'textShadow', 'cursor',
+const ORDER = ['display', 'position', 'inset', 'z', 'counters', 'float', 'clear', 'flexDir', 'flexWrap', 'justify', 'items', 'gridCols', 'gridRows', 'gridAreas', 'autoRows', 'autoCols', 'gridFlow', 'area', 'colSpan', 'rowSpan', 'flex', 'self', 'order', 'w', 'h', 'maxW', 'minW', 'maxH', 'minH', 'm', 'p', 'gap',
+  'fontFamily', 'fontSize', 'fontWeight', 'fontAxes', 'tracking', 'italic', 'textAlign', 'textTransform', 'whitespace', 'textColor', 'textShadow', 'cursor',
   'border', 'rounded', 'bg', 'bgImg', 'bgClip', 'bgOrigin', 'mask', 'isolation', 'shadow', 'opacity', 'overflow', 'clamp', 'transform', 'origin', 'filter', 'backdrop', 'blend', 'clip', 'aspect', 'objectFit', 'objectPos', 'valign', 'table', 'list', 'decoration', 'textWrap', 'appearance', 'accent', 'columns', 'breakInside', 'transition', 'animation', 'sr', 'before', 'after', 'firstLetter', 'marker', 'placeholder', 'group', 'hover'];
 const ORD = Object.fromEntries(ORDER.map((k, i) => [k, i]));
-const EXTRA_RESET = { table: 'border-collapse table-auto caption-top', textWrap: 'text-clip break-normal [overflow-wrap:normal] text-wrap', appearance: 'appearance-auto', accent: 'accent-auto', counters: '[counter-reset:none] [counter-increment:none]', columns: 'columns-auto [column-rule:none]', breakInside: 'break-inside-auto', bgOrigin: '[background-origin:padding-box]', mask: '[mask-image:none]', isolation: 'isolation-auto', float: 'float-none', clear: 'clear-none', gridAreas: '[grid-template-areas:none]', autoRows: 'auto-rows-auto', autoCols: 'auto-cols-auto', area: '[grid-area:auto]', bgClip: 'bg-clip-border', blend: 'mix-blend-normal', clip: '[clip-path:none]', objectPos: 'object-center', animation: 'animate-none', gridFlow: 'grid-flow-row', before: 'before:hidden', after: 'after:hidden' };
+const EXTRA_RESET = { translate:'[translate:none]', rotate:'[rotate:none]', scale:'[scale:none]', gridRows: 'grid-rows-none', table: 'border-collapse table-auto caption-top', textWrap: 'text-clip break-normal [overflow-wrap:normal] text-wrap', appearance: 'appearance-auto', accent: 'accent-auto', counters: '[counter-reset:none] [counter-increment:none]', columns: 'columns-auto [column-rule:none]', breakInside: 'break-inside-auto', bgOrigin: '[background-origin:padding-box]', mask: '[mask-image:none]', isolation: 'isolation-auto', float: 'float-none', clear: 'clear-none', gridAreas: '[grid-template-areas:none]', autoRows: 'auto-rows-auto', autoCols: 'auto-cols-auto', area: '[grid-area:auto]', bgClip: 'bg-clip-border', blend: 'mix-blend-normal', clip: '[clip-path:none]', objectPos: 'object-center', animation: 'animate-none', gridFlow: 'grid-flow-row', before: 'before:hidden', after: 'after:hidden' };
 const displayOf = (n) => (n.s && n.s.display) || expectedDisplay(n.t);
 const inlineLevel = (d) => /^inline/.test(d) || d === 'contents';
 
@@ -86,7 +87,15 @@ export function createSkeleton(ctx) {
     return ts.length ? bpName(Math.max(...ts)) : BP;
   }
   // hover dropdowns (from the crawler probe) are re-created as hidden panels: group-hover:block
-  const ddMap = new Map(((ctx.hidden && ctx.hidden.dropdowns) || []).filter((d) => d && d.label).map((d) => [normT(d.label), d]));
+  const panels = new Map(), tabIds = new Map();
+  for (const g of ctx.richTabs || []) {
+    const initial = g.items.findIndex(it => it.active);
+    const name = 'tabs-' + g.items[0].id;
+    panels.set(g.items[initial].panelId, { initial, name, items:g.items });
+    for (const item of g.items) tabIds.set(item.id, name);
+  }
+  const portals = new Map((ctx.hidden?.dropdowns || []).filter(d => d.portal).map(d => [d.triggerId, d]));
+  const ddMap = new Map(((ctx.hidden && ctx.hidden.dropdowns) || []).filter((d) => d && d.label && !d.portal).map((d) => [normT(d.label), d]));
   const usedDD = new Set();
   const dropdownFor = (e) => { if (!ddMap.size || !e || !e.D) return null; const k = normT(textOf(e.D, 200)); if (usedDD.has(k) || !ddMap.has(k)) return null; if (kids(e.D).some((c) => normT(textOf(c, 200)) === k)) return null; return ddMap.get(k); };
   function dropdownPanel(d, ind, st) {
@@ -150,6 +159,7 @@ export function createSkeleton(ctx) {
       }
     }
     if (en.D && (mode !== 'm' && mode !== 'mOnly')) {
+      if (en.D.effectClass) out.push(['effect', en.D.effectClass]);
       if (en.D.grp) out.push(['group', 'group']);
       const h = ctx.hoverFor ? ctx.hoverFor(en.D) : '';
       if (h) out.push(['hover', h]);
@@ -249,13 +259,23 @@ export function createSkeleton(ctx) {
     const c = classAttr(pairs, st, true); if (c) a.push(c);
     return `${headTag('img', a)} />`;
   }
-  function renderMedia(N, isMob, pairs, st, fl) {
+  function renderMedia(N, isMob, pairs, st, fl, mobile) {
     const md = ctx.mediaFor(N, isMob) || { type: N.t };
     const a = [];
     if (fl.itemRoot) a.push('key={i}');
     const c = classAttr(pairs, st, true);
+    if (md.type === 'iframe' && md.snapshot) {
+      a.push(slotAttr(st, 'src', md.snapshot, 'src'), slotAttr(st, 'alt', md.title || '', 'alt'));
+      if (c) a.push(c);
+      const small = !isMob && mobile && ctx.mediaFor(mobile, true)?.snapshot;
+      if (small && !st.slots) {
+        const key = fl.itemRoot ? ' key={i}' : '';
+        return `<picture${key} className="contents"><source media="(max-width: ${(ctx.bp.px || 1024)-1}px)" ${jsxAttr('srcSet', small)} />${headTag('img', a.filter(x => x !== 'key={i}'))} /></picture>`;
+      }
+      return `${headTag('img', a)} />`;
+    }
     if (md.type === 'video') {
-      if (md.src) a.push(slotAttr(st, 'src', md.src, 'src'));
+      if (md.src && !md.src.startsWith('blob:') && (md.local || !md.poster)) a.push(slotAttr(st, 'src', md.src, 'src'));
       if (md.poster) a.push(jsxAttr('poster', md.poster));
       if (md.autoplay) a.push('autoPlay'); if (md.loop) a.push('loop'); if (md.muted || md.autoplay) a.push('muted'); a.push('playsInline');
       if (c) a.push(c);
@@ -278,6 +298,10 @@ export function createSkeleton(ctx) {
     if (nestedLink || (N.t === 'button' && anc.includes('button'))) tag = 'span';
     else if (N.t === 'p' && hasBlockKid(N)) tag = 'div';
     if (fl.itemRoot) a.push('key={i}');
+    if (!isMob && tabIds.has(N.i)) {
+      a.push(jsxAttr('data-sb-tabs', tabIds.get(N.i)));
+      st.sh.handled.add('tabs');
+    }
     if (N.id) a.push(st.slots ? slotAttr(st, 'id', N.id, 'id') : jsxAttr('id', N.id));
     if (N.t === 'a' && A.href !== undefined && !nestedLink) {
       const L = ctx.linkFor(A.href);
@@ -338,6 +362,21 @@ export function createSkeleton(ctx) {
     }
     const N = isMob ? en.M : en.D;
     if (!N || isMob) return out;
+    if (!st.slots && panels.has(N.i)) {
+      const {initial, name, items} = panels.get(N.i);
+      const content = items.map(it => it.active ? 'null' : panelJsx(it, ctx.linkFor) || 'null');
+      st.sh.client.add('TabPanel'); st.sh.handled.add('tabs');
+      return wrapWith(out, ind, `<TabPanel group="${name}" initial={${initial}} panels={[${content.join(', ')}]}>`, '</TabPanel>', fl);
+    }
+    if (!st.slots && portals.has(N.i)) {
+      const d = portals.get(N.i), style = d.style || {};
+      const links = d.links.filter(l => /^https?:/.test(l.href)).map(l => ({href:ctx.linkFor(l.href).href, text:l.text}));
+      const look = {width:Math.max(220,Math.min(960,Number(style.width)||320)),
+        color:style.color, backgroundColor:style.bg && !/0, 0, 0, 0\)/.test(style.bg) ? style.bg : 'white',
+        boxShadow:style.shadow, borderRadius:style.radius};
+      st.sh.client.add('PortalMenu'); st.sh.handled.add('dropdown');
+      return wrapWith(out, ind, `<PortalMenu links={${JSON.stringify(links)}} look={${JSON.stringify(look)}}>`, '</PortalMenu>', fl);
+    }
     // probed dialog trigger -> <ModalTrigger> (content and look of the original overlay) or <CartButton>
     const dlg = !st.slots && dialogs.size ? dialogs.get(String(N.i)) : null;
     if (dlg && !usedDlg.has(dlg)) {
@@ -373,8 +412,14 @@ export function createSkeleton(ctx) {
     const pairs = classPairs(en, mode, fl.isRoot);
     if (N.t === 'svg') return ind + renderSvg(N, isMob, pairs, st, fl);
     if (N.t === 'img') return ind + renderImg(N, isMob, pairs, st, fl);
-    if (N.m !== undefined) return ind + renderMedia(N, isMob, pairs, st, fl);
+    if (N.m !== undefined) return ind + renderMedia(N, isMob, pairs, st, fl, en.M);
     const { tag, a } = attrsFor(N, isMob, st, fl);
+    // CSS individual translate is independent of transform. Older captures only
+    // retain the measured bounds and 50% anchors of centered fixed dialogs.
+    if (N.a?.role === 'dialog' && N.s?.position === 'fixed' && !N.s.transform && !N.s.translate &&
+        N.s.inset?.[0] === '50%' && N.s.inset?.[3] === '50%' &&
+        Math.abs(2*N.r[0] + N.r[2] - ctx.vw) <= 3) pairs.push(['transform','-translate-x-1/2 -translate-y-1/2']);
+    if (N.a?.role === 'presentation' && N.s?.position === 'fixed' && N.s['backdrop-filter']) pairs.push(['inset','inset-0']);
     // children
     let entries = N.t === 'select' || N.t === 'textarea' ? [] : childEntries(en, mode);
     const flexy = /flex|grid/.test(displayOf(N));
@@ -738,6 +783,10 @@ export function createSkeleton(ctx) {
     if (mob && rootM && rootM.t === root.t && (ratio >= 0.5 || !mob.truncated)) mode = 'both';
     else if (mob && !mob.truncated && !rootM) mode = 'dOnly';
     const sh = { repeats: new Map((sec.repeats || []).map((g) => [g.containerId, g])), innerRepeats: new Map((sec.repeats || []).flatMap((g) => (g.inner || []).map((x) => [x.containerId, x]))), cards: [], icons: new Set(), link: false, used: 0, cap: ctx.maxChars || 80000, capHit: false, data: [], dataNames: new Set(), type: sec.type, interactive: new Set(), handled: new Set(), client: new Set(), cart: false };
+    // A repeated-item template cannot share trigger IDs or different panel trees.
+    for (const id of [...panels.keys(), ...tabIds.keys(), ...portals.keys()]) {
+      for (let n = ctx.P.get(id); n; n = ctx.P.get(n.i)) sh.repeats.delete(n.i);
+    }
     const jsx = renderEntry({ D: root, M: mode === 'both' ? rootM : null }, mode, '    ', { sh, slots: null, tags: [] }, { isRoot: true });
     const notes = [];
     if (mob && mode === 'd') notes.push('DOM мобильной версии заметно отличается — адаптив делай по мобильному скриншоту.');

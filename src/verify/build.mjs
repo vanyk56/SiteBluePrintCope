@@ -2,6 +2,7 @@
 // Deterministic fixes cover what generated code typically trips over (missing 'use client', custom elements in
 // JSX, missing icon exports/imports, invalid DOM nesting, CSS that Lightning CSS rejects); everything else is sent
 // to the configured LLM with the exact error and the file, and the answer is applied as minimal patches.
+import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -20,12 +21,16 @@ export function findNext(projectRoot) {
   catch { return null; }
 }
 
-export function run(cmd, args, { cwd, env = {}, timeoutMs = 600000, onData = null } = {}) {
+export function run(cmd, args, { cwd, env = {}, timeoutMs = 600000, onData = null, lowPriority = false } = {}) {
   return new Promise((resolve) => {
     let out = ''; const t0 = Date.now();
     let child;
     try { child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, shell: IS_WIN && /^(npm|npx)(\.cmd)?$/.test(cmd), windowsHide: true }); }
     catch (e) { resolve({ code: -1, output: String(e.message || e), ms: 0 }); return; }
+    if (lowPriority && child.pid) {
+      try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); }
+      catch (e) { log.debug('next build priority:', e.message); }
+    }
     const timer = setTimeout(() => { out += `\n[site-blueprint] таймаут ${Math.round(timeoutMs / 1000)} с — процесс остановлен\n`; try { child.kill('SIGKILL'); } catch {} }, timeoutMs);
     const take = (d) => { const s = d.toString(); out += s; if (out.length > 4e6) out = out.slice(-2e6); if (onData) onData(s); };
     child.stdout.on('data', take); child.stderr.on('data', take);
@@ -72,10 +77,17 @@ export async function ensureDeps(projectRoot, { mode = 'shared', outDir = path.d
   return again ? { ok: true, mode: dir === projectRoot ? 'local' : 'shared', location: dir, ms: r.ms } : { ok: false, reason: 'после npm install next не найден' };
 }
 
+export function buildEnv(cores = os.availableParallelism(), env = process.env) {
+  const limit = Math.max(1, Math.floor(cores / 2));
+  const threads = (value) => String(Number.isInteger(+value) && +value > 0 ? Math.min(+value, limit) : limit);
+  return { NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production',
+    RAYON_NUM_THREADS: threads(env.RAYON_NUM_THREADS), TOKIO_WORKER_THREADS: threads(env.TOKIO_WORKER_THREADS) };
+}
+
 export async function nextBuild(projectRoot, { timeoutMs = 600000 } = {}) {
   const nx = findNext(projectRoot);
   if (!nx) return { code: -1, output: 'next не найден', ms: 0 };
-  return run(process.execPath, [nx.bin, 'build'], { cwd: projectRoot, env: { NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production' }, timeoutMs });
+  return run(process.execPath, [nx.bin, 'build'], { cwd: projectRoot, env: buildEnv(), lowPriority: true, timeoutMs });
 }
 
 // ---------- error parsing ----------

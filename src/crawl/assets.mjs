@@ -62,7 +62,8 @@ export class AssetStore {
     this.pending.set(url, p);
     return p;
   }
-  async _fetch(url, kind) {
+  limit(kind, hint) { return kind === 'media' && hint !== 'audio' ? Math.min(this.maxBytes, 5 * 1048576) : this.maxBytes; }
+  async _fetch(url, kind, hint) {
     if (url.startsWith('data:')) {
       const m = /^data:([^;,]+)?((?:;[^;,]+)*?)(;base64)?,(.*)$/s.exec(url); if (!m) throw new Error('bad data url');
       return { buf: m[3] ? Buffer.from(m[4], 'base64') : Buffer.from(decodeURIComponent(m[4])), ct: m[1] || '' };
@@ -74,13 +75,13 @@ export class AssetStore {
     try {
       const partFile = kind === 'media' ? path.join(this.partDir, sha(url, 16) + '.part') : null;
       const r = await download(url, {
-        headers, retries: this.opts.assetRetries ?? 3, maxBytes: this.maxBytes, partFile, throttle: this.throttle, fetchImpl: this.fetchImpl,
+        headers, retries: this.opts.assetRetries ?? 3, maxBytes: this.limit(kind, hint), partFile, throttle: this.throttle, fetchImpl: this.fetchImpl,
         onRetry: () => { this.retries++; },
       });
       if (r.resumed) this.resumed++;
       return { buf: r.buf, ct: r.contentType };
     } catch (e) {
-      if (e.tooLarge || e.status === 404 || e.status === 410 || !this.request) throw e;
+      if ((kind === 'media' && hint !== 'audio') || e.tooLarge || e.status === 404 || e.status === 410 || !this.request) throw e;
       // second transport: Playwright's request context (ignores TLS errors, uses the browser profile's cookies)
       const r = await this.request.get(url, { timeout: 25000, maxRedirects: 5 });
       if (!r.ok()) throw new Error('HTTP ' + r.status());
@@ -91,7 +92,7 @@ export class AssetStore {
   async _save(url, kind, hint) {
     if (this.files >= this.maxCount) { this.failed.set(url, 'limit'); return null; }
     let got;
-    try { got = await this._fetch(url, kind); }
+    try { got = await this._fetch(url, kind, hint); }
     catch (e) {
       const reason = String((e && e.message) || e).slice(0, 120);
       this.failed.set(url, reason);
@@ -100,8 +101,8 @@ export class AssetStore {
     }
     const { buf, ct } = got;
     if (!buf || !buf.length) { this.failed.set(url, 'empty'); return null; }
-    if (buf.length > this.maxBytes) { this.failed.set(url, 'too large'); return null; }
-    if (/^text\/html/i.test(ct) && kind !== 'media') { this.failed.set(url, 'HTML вместо файла (защита/404-страница)'); return null; }
+    if (buf.length > this.limit(kind, hint)) { this.failed.set(url, 'too large'); return null; }
+    if (/^text\/html/i.test(ct)) { this.failed.set(url, 'HTML вместо файла (защита/404-страница)'); return null; }
     const ext = pickExt({ url, contentType: ct, buf, fallback: kind === 'fonts' ? 'woff2' : 'bin' });
     const category = categoryFor(kind, ext, url);
     const hash = crypto.createHash('sha256').update(buf).digest('hex');

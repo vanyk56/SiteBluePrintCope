@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -24,6 +25,9 @@ namespace SiteBlueprintLauncher
     public class MainForm : Form
     {
         private TextBox txtUrl;
+        private TextBox txtPages;
+        private Button btnDiscover, btnDesign;
+        private CheckBox chkPriority;
         private Button btnStart;
         private Button btnStop;
         private Button btnListen;
@@ -58,7 +62,7 @@ namespace SiteBlueprintLauncher
             if (File.Exists(Path.Combine(exeDir, "bin", "site-blueprint.mjs")))
                 return exeDir;
 
-            DirectoryInfo parent = Directory.GetParent(exeDir);
+            DirectoryInfo parent = Directory.GetParent(exeDir.TrimEnd(Path.DirectorySeparatorChar));
             string parentDir = parent != null ? parent.FullName : exeDir;
             if (File.Exists(Path.Combine(parentDir, "bin", "site-blueprint.mjs")))
                 return parentDir;
@@ -69,8 +73,8 @@ namespace SiteBlueprintLauncher
         private void InitializeComponent()
         {
             this.Text = "site-blueprint v2.2.0 — AI Website Cloner";
-            this.Size = new Size(880, 680);
-            this.MinimumSize = new Size(760, 560);
+            this.Size = new Size(940, 720);
+            this.MinimumSize = new Size(930, 600);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Color.FromArgb(24, 24, 27); // Zinc 900
             this.ForeColor = Color.FromArgb(244, 244, 245); // Zinc 100
@@ -110,7 +114,7 @@ namespace SiteBlueprintLauncher
             Panel pnlControls = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 150,
+                Height = 196,
                 Padding = new Padding(20, 10, 20, 10),
                 BackColor = Color.FromArgb(24, 24, 27)
             };
@@ -309,6 +313,14 @@ namespace SiteBlueprintLauncher
                 }
             };
 
+            Label lblRoutes = new Label {Text = "Страницы (--pages)", AutoSize = true, Location = new Point(20, 157)};
+            txtPages = new TextBox {Location = new Point(155, 153), Size = new Size(228, 28), BackColor = Color.FromArgb(39, 39, 42), ForeColor = Color.White};
+            chkPriority = new CheckBox {Text = "Только приоритетные", Location = new Point(394, 155), AutoSize = true};
+            btnDiscover = new Button {Text = "🔍 Найти разделы", Location = new Point(580, 150), Size = new Size(145, 32), FlatStyle = FlatStyle.Flat};
+            btnDesign = new Button {Text = "Экспорт дизайна", Location = new Point(735, 150), Size = new Size(145, 32), FlatStyle = FlatStyle.Flat};
+            btnDiscover.Click += BtnStart_Click;
+            btnDesign.Click += BtnStart_Click;
+            pnlControls.Controls.AddRange(new Control[]{lblRoutes, txtPages, chkPriority, btnDiscover, btnDesign});
             pnlControls.Controls.Add(lblUrl);
             pnlControls.Controls.Add(txtUrl);
             pnlControls.Controls.Add(btnPaste);
@@ -430,9 +442,29 @@ namespace SiteBlueprintLauncher
                 txtUrl.Text = url;
             }
 
+            Uri parsed;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out parsed) || url.Contains("\"") || url.Contains("\\") || txtPages.Text.Contains("\"") || txtPages.Text.Contains("\\"))
+            {
+                MessageBox.Show("Проверьте URL и список страниц. Кавычки и обратная косая черта запрещены.");
+                return;
+            }
             StringBuilder args = new StringBuilder();
             args.AppendFormat("\"{0}\" ", Path.Combine(toolRoot, "bin", "site-blueprint.mjs"));
+            if (sender == btnDesign)
+            {
+                args.AppendFormat("design \"{0}\"", url);
+                StartRunner(args.ToString(), "Экспорт дизайна");
+                return;
+            }
             args.AppendFormat("\"{0}\" ", url);
+            if (chkPriority.Checked) args.Append("--priority-only ");
+            if (sender == btnDiscover)
+            {
+                args.Append("--dry-run --max-pages 100 --depth 1 ");
+                StartRunner(args.ToString(), "Поиск разделов", true);
+                return;
+            }
+            if (txtPages.Text.Trim().Length > 0) args.AppendFormat("--pages \"{0}\" ", txtPages.Text.Trim());
             args.AppendFormat("--depth {0} ", (int)numDepth.Value);
             args.AppendFormat("--max-pages {0} ", (int)numPages.Value);
 
@@ -450,8 +482,33 @@ namespace SiteBlueprintLauncher
             StartRunner(string.Format("\"{0}\" listen --port 3005", script), "Сервер расширения (порт 3005)");
         }
 
-        private void StartRunner(string nodeArgs, string taskDesc)
+        private void SelectRoutes(List<string> routes)
         {
+            if (routes.Count == 0) { lblStatus.Text = "Разделы не найдены"; return; }
+            using (Form dialog = new Form { Text = "Выберите разделы сайта", Width = 620, Height = 470, StartPosition = FormStartPosition.CenterParent })
+            {
+                CheckedListBox list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, HorizontalScrollbar = true };
+                HashSet<string> selected = new HashSet<string>(txtPages.Text.Split(','));
+                foreach (string route in routes) list.Items.Add(route, selected.Contains(route));
+                Button apply = new Button { Text = "Применить выбор", Dock = DockStyle.Bottom, Height = 36, DialogResult = DialogResult.OK };
+                dialog.Controls.Add(list);
+                dialog.Controls.Add(apply);
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                List<string> chosen = new List<string>();
+                foreach (string route in list.CheckedItems) chosen.Add(route);
+                txtPages.Text = string.Join(",", chosen.ToArray());
+                if (chosen.Count > 0)
+                {
+                    numDepth.Value = Math.Max(numDepth.Value, 1);
+                    numPages.Value = Math.Min(numPages.Maximum, chosen.Count + (chosen.Contains(routes[0]) ? 0 : 1));
+                }
+            }
+        }
+
+        private void StartRunner(string nodeArgs, string taskDesc, bool discover = false)
+        {
+            if (currentProcess != null) return;
+            List<string> routes = new List<string>();
             string nodePath = FindNodeExecutable();
             if (string.IsNullOrEmpty(nodePath))
             {
@@ -466,6 +523,7 @@ namespace SiteBlueprintLauncher
                 return;
             }
 
+            btnDiscover.Enabled = btnDesign.Enabled = false;
             btnStart.Visible = false;
             btnStop.Visible = true;
             progressBar.Visible = true;
@@ -487,20 +545,33 @@ namespace SiteBlueprintLauncher
                 currentProcess.StartInfo.StandardErrorEncoding = Encoding.UTF8;
                 currentProcess.EnableRaisingEvents = true;
 
+                if (discover) currentProcess.StartInfo.EnvironmentVariables["SB_GUI_ROUTES"] = "1";
                 currentProcess.OutputDataReceived += (s, ev) => {
-                    if (ev.Data != null) SafeLog(ev.Data);
+                    if (discover && ev.Data != null && ev.Data.StartsWith("SB_ROUTE="))
+                    {
+                        string route = ev.Data.Substring(9);
+                        if (route.StartsWith("/") && !route.StartsWith("//")) routes.Add(route.Replace(",", "%2C"));
+                    }
+                    else if (ev.Data != null) SafeLog(ev.Data);
                 };
                 currentProcess.ErrorDataReceived += (s, ev) => {
                     if (ev.Data != null) SafeLog(ev.Data, Color.FromArgb(244, 63, 94)); // Rose 500
                 };
                 currentProcess.Exited += (s, ev) => {
+                    ((Process)s).WaitForExit(); // drain redirected stdout before opening the selection dialog
                     this.BeginInvoke((Action)(() => {
                         int code = 0;
                         try { code = currentProcess.ExitCode; } catch { }
+                        btnDiscover.Enabled = btnDesign.Enabled = true;
                         btnStart.Visible = true;
                         btnStop.Visible = false;
                         progressBar.Visible = false;
-                        if (code == 0)
+                        if (code == 0 && discover)
+                        {
+                            lblStatus.Text = "Найдено разделов: " + routes.Count;
+                            SelectRoutes(routes);
+                        }
+                        else if (code == 0)
                         {
                             lblStatus.Text = "Готово! Результаты сохранены в output/";
                             AppendLog("\n✓ Процесс успешно завершён (код 0). Результат готов!", Color.FromArgb(52, 211, 153));
@@ -520,6 +591,7 @@ namespace SiteBlueprintLauncher
             }
             catch (Exception ex)
             {
+                btnDiscover.Enabled = btnDesign.Enabled = true;
                 btnStart.Visible = true;
                 btnStop.Visible = false;
                 progressBar.Visible = false;

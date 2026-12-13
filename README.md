@@ -8,6 +8,8 @@
 [![MCP Ready](https://img.shields.io/badge/MCP-Cursor%20%7C%20Claude%20Code-8b5cf6)](#mcp-сервер-для-cursor--claude-code--windsurf)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+[Изменения ядра и запуск](docs/CORE.md) · [Результаты измерений](docs/BENCHMARKS.md)
+
 **Ссылка на сайт или захват из браузера → `SITE_CLONE_BLUEPRINT.md` + рабочий проект Next.js 16 + React 19 + Tailwind v4.** В проекте есть мок-API и интерактивные компоненты. После генерации он сам собирается, сам исправляет ошибки сборки и сравнивает себя с оригиналом (`VERIFICATION_REPORT.md`). Блюпринт и проект — материал для ИИ-кодера (Cursor, Claude Code, Codex, Windsurf), который доводит копию до 1:1.
 
 ```text

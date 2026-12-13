@@ -83,7 +83,7 @@ export function fontUrlsFromFaces(faces) {
   for (const f of faces) {
     for (const m of (f.src || '').matchAll(/url\(["']?([^"')]+)["']?\)\s*(?:format\(["']?([\w-]+)["']?\))?/g)) {
       if (m[1].startsWith('data:') && !f.allowData) continue; // inline fonts only from JS FontFace(ArrayBuffer)
-      try { out.push({ url: new URL(m[1], f.base).href, family: f.family, weight: f.weight, style: f.style, format: m[2] || '', unicodeRange: f.unicodeRange || '' }); } catch {}
+      try { out.push({ url: new URL(m[1], f.base).href, family: f.family, weight: f.weight, style: f.style, stretch: f.stretch, variation: f.variation, display: f.display, format: m[2] || '', unicodeRange: f.unicodeRange || '' }); } catch {}
     }
   }
   return out;

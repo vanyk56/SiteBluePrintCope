@@ -24,7 +24,7 @@ export function textOf(n, max = 1e6) {
   })(n);
   return out.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, max);
 }
-const INH_KEYS = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-shadow', '-webkit-text-fill-color', 'cursor'];
+const INH_KEYS = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variation-settings', 'font-optical-sizing', 'font-stretch', 'font-feature-settings', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-shadow', '-webkit-text-fill-color', 'cursor'];
 export function computeEffective(root) {
   const eff = new Map();
   (function rec(n, pe) {

@@ -1,3 +1,4 @@
+import { pageCss, THEME_TOGGLE } from './page-effects.mjs';
 // Stage 3: writes the complete Next.js 16 + React 19 + Tailwind v4 starter project into `<outDir>/project/`.
 import path from 'node:path';
 import { writeText, ensureDir } from '../util.mjs';
@@ -114,7 +115,10 @@ export function pageFile(site, p) {
   const inlines = p.inlines || [];
   const wraps = p.wraps || new Map();
   const meta = (p.raw && p.raw.meta) || {};
-  const imports = [];
+  const toggle = p.rec?.probes?.theme;
+  const imports = toggle ? ["import { ThemeToggle } from '@/components/interactive/ThemeToggle';"] : [];
+  if (p.openingDialog) imports.push("import { OpeningDialog } from './OpeningDialog';",
+    "import { Dismissible } from '@/components/interactive/Panels';");
   const seen = new Set();
 
   for (const b of blocks) {
@@ -184,6 +188,10 @@ export function pageFile(site, p) {
   const baseBg = (site.tokens && site.tokens.pageBg) || (site.home && site.home.raw && site.home.raw.pageBg);
   const diffPageBg = p !== site.home && myBg && baseBg && /^#[0-9a-f]{3,8}$/i.test(myBg) && myBg.toLowerCase() !== baseBg.toLowerCase() ? myBg : null;
   lines.push(`    <${mainTag}${mainCls ? ` className="${mainCls}"` : ''}>`);
+  const css = pageCss(site, p);
+  if (css) lines.push(`      <style>{${jsEsc(css)}}</style>`);
+  if (p.openingDialog) lines.push('      <Dismissible><OpeningDialog /></Dismissible>');
+  if (toggle) lines.push('      <ThemeToggle />');
   if (diffPageBg) {
     lines.push(`      <style>{\`body{background-color:${diffPageBg}!important;}\`}</style>`);
   }
@@ -303,6 +311,7 @@ export async function writeProject(site, outDir, { siteName = 'site-clone', hook
   await put('next.config.mjs', nextConfig({ rewrites: apiLayer.rewrites }));
   await put('app/globals.css', buildGlobalsCss(site));
   await put('app/layout.tsx', layoutFile(site));
+  if (site.pages.some(p => p.rec?.probes?.theme)) await put('components/interactive/ThemeToggle.tsx', THEME_TOGGLE);
   await put('components/icons.tsx', iconsFile(site));
 
   for (const [rel, code] of Object.entries(INTERACTIVE_FILES)) {
@@ -314,6 +323,7 @@ export async function writeProject(site, outDir, { siteName = 'site-clone', hook
   }
 
   for (const p of site.pages || []) {
+    if (p.openingDialog) await put(`${p.appDir}/OpeningDialog.tsx`, p.openingDialog);
     await put(`${p.appDir}/page.tsx`, pageFile(site, p));
   }
 

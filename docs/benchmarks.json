@@ -1,0 +1,1017 @@
+{
+  "date": "2026-12-13",
+  "baseline": "36309d494fc575810ed2d87b95af798e97757e86",
+  "settle": [
+    {
+      "url": "https://playwright.dev/agent-cli/introduction",
+      "final": "https://playwright.dev/agent-cli/introduction",
+      "status": 200,
+      "title": "Introduction | Playwright",
+      "old": {
+        "ms": 2919,
+        "result": "idle",
+        "text": 5153,
+        "height": 4391
+      },
+      "current": {
+        "ms": 1686,
+        "result": "stable",
+        "text": 5153,
+        "height": 4391
+      }
+    },
+    {
+      "url": "https://ui.shadcn.com/create",
+      "final": "https://ui.shadcn.com/create",
+      "status": 200,
+      "title": "New Project - shadcn/ui",
+      "old": {
+        "ms": 8002,
+        "result": "timeout",
+        "text": 577,
+        "height": 900
+      },
+      "current": {
+        "ms": 3256,
+        "result": "timeout",
+        "text": 101,
+        "height": 900
+      }
+    },
+    {
+      "url": "https://stripe.com",
+      "final": "https://stripe.com/en-bg",
+      "status": 200,
+      "title": "Stripe | Financial Infrastructure to Grow Your Revenue",
+      "old": {
+        "ms": 8006,
+        "result": "timeout",
+        "text": 12379,
+        "height": 14810
+      },
+      "current": {
+        "ms": 3305,
+        "result": "timeout",
+        "text": 10789,
+        "height": 14810
+      }
+    },
+    {
+      "url": "https://linear.app",
+      "final": "https://linear.app/",
+      "status": 200,
+      "title": "Linear – Plan, build, and review software",
+      "old": {
+        "ms": 3690,
+        "result": "idle",
+        "text": 4036,
+        "height": 8819
+      },
+      "current": {
+        "ms": 1096,
+        "result": "stable",
+        "text": 4036,
+        "height": 8819
+      }
+    },
+    {
+      "url": "https://framer.com",
+      "final": "https://www.framer.com/",
+      "status": 200,
+      "title": "Framer: Free website builder and AI design agent",
+      "old": {
+        "ms": 8002,
+        "result": "timeout",
+        "text": 7707,
+        "height": 12438
+      },
+      "current": {
+        "ms": 1147,
+        "result": "stable",
+        "text": 7707,
+        "height": 12438
+      }
+    },
+    {
+      "url": "https://vercel.com",
+      "final": "https://vercel.com/",
+      "status": 200,
+      "title": "Agentic Infrastructure - Vercel",
+      "old": {
+        "ms": 6906,
+        "result": "idle",
+        "text": 892,
+        "height": 5333
+      },
+      "current": {
+        "ms": 1363,
+        "result": "stable",
+        "text": 892,
+        "height": 5333
+      }
+    },
+    {
+      "url": "https://supabase.com",
+      "final": "https://supabase.com/",
+      "status": 200,
+      "title": "Supabase | The Postgres Development Platform",
+      "old": {
+        "ms": 5035,
+        "result": "idle",
+        "text": 7916,
+        "height": 7670
+      },
+      "current": {
+        "ms": 3300,
+        "result": "timeout",
+        "text": 7916,
+        "height": 7670
+      }
+    },
+    {
+      "url": "https://resend.com",
+      "final": "https://resend.com/",
+      "status": 200,
+      "title": "Resend · Email for developers",
+      "old": {
+        "ms": 3583,
+        "result": "idle",
+        "text": 15353,
+        "height": 13198
+      },
+      "current": {
+        "ms": 2178,
+        "result": "stable",
+        "text": 15353,
+        "height": 13198
+      }
+    },
+    {
+      "url": "https://neon.tech",
+      "final": "https://neon.com/",
+      "status": 200,
+      "title": "Neon — Postgres backends for apps and agents",
+      "old": {
+        "ms": 35,
+        "result": "idle",
+        "text": 5907,
+        "height": 10487
+      },
+      "current": {
+        "ms": 2405,
+        "result": "stable",
+        "text": 5997,
+        "height": 10487
+      }
+    },
+    {
+      "url": "https://cal.com",
+      "final": "https://cal.com/",
+      "status": 200,
+      "title": "Cal.com | Scheduling Software for Online Bookings",
+      "old": {
+        "ms": 1279,
+        "result": "idle",
+        "text": 15682,
+        "height": 18245
+      },
+      "current": {
+        "ms": 3308,
+        "result": "timeout",
+        "text": 15692,
+        "height": 18245
+      }
+    },
+    {
+      "url": "https://clerk.com",
+      "final": "https://clerk.com/",
+      "status": 200,
+      "title": "Clerk | Auth and User Management for Humans and Agents",
+      "old": {
+        "ms": 1311,
+        "result": "idle",
+        "text": 9583,
+        "height": 7834
+      },
+      "current": {
+        "ms": 3308,
+        "result": "timeout",
+        "text": 9583,
+        "height": 7834
+      }
+    },
+    {
+      "url": "https://railway.com",
+      "final": "https://railway.com/",
+      "status": 200,
+      "title": "Railway | The all-in-one intelligent cloud provider",
+      "old": {
+        "ms": 8003,
+        "result": "timeout",
+        "text": 13577,
+        "height": 12295
+      },
+      "current": {
+        "ms": 3303,
+        "result": "timeout",
+        "text": 8016,
+        "height": 12447
+      }
+    },
+    {
+      "url": "https://astro.build",
+      "final": "https://astro.build/",
+      "status": 200,
+      "title": "Astro",
+      "old": {
+        "ms": 1085,
+        "result": "idle",
+        "text": 5790,
+        "height": 8848
+      },
+      "current": {
+        "ms": 1246,
+        "result": "stable",
+        "text": 5790,
+        "height": 8848
+      }
+    },
+    {
+      "url": "https://tailwindcss.com",
+      "final": "https://tailwindcss.com/",
+      "status": 200,
+      "title": "Tailwind CSS - Rapidly build modern websites without ever leaving your HTML.",
+      "old": {
+        "ms": 1,
+        "result": "idle",
+        "text": 6274,
+        "height": 10345
+      },
+      "current": {
+        "ms": 3303,
+        "result": "timeout",
+        "text": 6274,
+        "height": 10345
+      }
+    },
+    {
+      "url": "https://webflow.com",
+      "final": "https://webflow.com/",
+      "status": 200,
+      "title": "Webflow: The agentic web platform for modern businesses",
+      "old": {
+        "ms": 8004,
+        "result": "timeout",
+        "text": 5298,
+        "height": 8419
+      },
+      "current": {
+        "ms": 3300,
+        "result": "timeout",
+        "text": 5298,
+        "height": 8835
+      }
+    },
+    {
+      "url": "https://react.dev",
+      "final": "https://react.dev/",
+      "status": 200,
+      "title": "React",
+      "old": {
+        "ms": 1918,
+        "result": "idle",
+        "text": 6629,
+        "height": 8883
+      },
+      "current": {
+        "ms": 1693,
+        "result": "stable",
+        "text": 6629,
+        "height": 8883
+      }
+    },
+    {
+      "url": "https://nextjs.org",
+      "final": "https://nextjs.org/",
+      "status": 200,
+      "title": "Next.js by Vercel - The React Framework",
+      "old": {
+        "ms": 3016,
+        "result": "idle",
+        "text": 3987,
+        "height": 6321
+      },
+      "current": {
+        "ms": 3301,
+        "result": "timeout",
+        "text": 3987,
+        "height": 6321
+      }
+    }
+  ],
+  "menus": [
+    {
+      "url": "https://supabase.com",
+      "status": 200,
+      "nodes": 1174,
+      "menus": [
+        {
+          "label": "Product",
+          "portal": true,
+          "links": 15
+        },
+        {
+          "label": "Developers",
+          "portal": true,
+          "links": 12
+        },
+        {
+          "label": "Solutions",
+          "portal": true,
+          "links": 18
+        }
+      ]
+    },
+    {
+      "url": "https://vercel.com",
+      "status": 200,
+      "nodes": 478,
+      "menus": [
+        {
+          "label": "Products",
+          "portal": true,
+          "links": 19
+        },
+        {
+          "label": "Resources",
+          "portal": true,
+          "links": 15
+        }
+      ]
+    },
+    {
+      "url": "https://linear.app",
+      "status": 200,
+      "nodes": 466,
+      "menus": [
+        {
+          "label": "Product",
+          "portal": true,
+          "links": 10
+        }
+      ]
+    },
+    {
+      "url": "https://stripe.com",
+      "status": 200,
+      "nodes": 1490,
+      "menus": [
+        {
+          "label": "Solutions",
+          "portal": true,
+          "links": 26
+        }
+      ]
+    }
+  ],
+  "neon": {
+    "beforePages": 1,
+    "afterFinalUrls": [
+      "https://neon.com/",
+      "https://neon.com/docs"
+    ],
+    "menus": [
+      {
+        "label": "Product",
+        "links": 12,
+        "portal": true
+      },
+      {
+        "label": "Solutions",
+        "links": 6,
+        "portal": true
+      },
+      {
+        "label": "Resources",
+        "links": 10,
+        "portal": true
+      }
+    ]
+  },
+  "shadcn": [
+    {
+      "name": "basesame",
+      "route": "/create",
+      "view": "desktop",
+      "sections": 0.6711446987453468,
+      "strict": 0.618366512345679,
+      "layout": 0.5312895822024133,
+      "masked": 0.7313703703703703,
+      "unmasked": 0.6178503086419753
+    },
+    {
+      "name": "basesame",
+      "route": "/create",
+      "view": "mobile",
+      "sections": 0.5904720969807546,
+      "strict": 0.42423593389233205,
+      "layout": 0.0685158901195246,
+      "masked": 0.6536577956009235,
+      "unmasked": 0.4242344148742253
+    },
+    {
+      "name": "finalshad",
+      "route": "/create",
+      "view": "desktop",
+      "sections": 0.8855760834597178,
+      "strict": 0.8664591049382716,
+      "layout": 0.7591687856537432,
+      "masked": 0.7313703703703703,
+      "unmasked": 0.8658587962962963
+    },
+    {
+      "name": "finalshad",
+      "route": "/create",
+      "view": "mobile",
+      "sections": 0.8833002929773162,
+      "strict": 0.9281200631911533,
+      "layout": 0.4872080327682263,
+      "masked": 0.6536577956009235,
+      "unmasked": 0.9281200631911533
+    }
+  ],
+  "playwright": {
+    "before": [
+      {
+        "route": "/",
+        "view": "desktop",
+        "similarity": 0.9990851519515528,
+        "layout": 0.994136293122249,
+        "strict": 0.9990851519515528,
+        "masked": 0
+      },
+      {
+        "route": "/",
+        "view": "mobile",
+        "similarity": 0.9957016123441385,
+        "layout": 0.9915442812639075,
+        "strict": 0.9957016123441385,
+        "masked": 0
+      },
+      {
+        "route": "/agent-cli/introduction",
+        "view": "desktop",
+        "similarity": 0.8616600559224676,
+        "layout": 0.6068349613123122,
+        "strict": 0.861218496166401,
+        "masked": 0
+      },
+      {
+        "route": "/agent-cli/introduction",
+        "view": "mobile",
+        "similarity": 0.8478380069697435,
+        "layout": 0.6512164982729636,
+        "strict": 0.726938547148128,
+        "masked": 0
+      }
+    ],
+    "after": [
+      {
+        "route": "/",
+        "view": "desktop",
+        "similarity": 0.9990851519515528,
+        "layout": 0.994136293122249,
+        "strict": 0.9990851519515528,
+        "masked": 0
+      },
+      {
+        "route": "/",
+        "view": "mobile",
+        "similarity": 0.9957016123441385,
+        "layout": 0.9915442812639075,
+        "strict": 0.9957016123441385,
+        "masked": 0
+      },
+      {
+        "route": "/agent-cli/introduction",
+        "view": "desktop",
+        "similarity": 0.8612433259950909,
+        "layout": 0.6068349613123122,
+        "strict": 0.8612433259950909,
+        "masked": 0
+      },
+      {
+        "route": "/agent-cli/introduction",
+        "view": "mobile",
+        "similarity": 0.8476116531505753,
+        "layout": 0.6512164982729636,
+        "strict": 0.7267121933289598,
+        "masked": 0
+      }
+    ]
+  },
+  "fixtures": {
+    "baseline": {
+      "bento": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998074134493384,
+          "layout": 1,
+          "strict": 0.9998074134493384,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9984991328840626,
+          "layout": 0.9944025153727553,
+          "strict": 0.9984991328840626,
+          "masked": 0
+        }
+      ],
+      "blog": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998280679131742,
+          "layout": 1,
+          "strict": 0.9998280679131742,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        }
+      ],
+      "dash": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998797498797499,
+          "layout": 1,
+          "strict": 0.9998797498797499,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.999902612796166,
+          "layout": 1,
+          "strict": 0.999902612796166,
+          "masked": 0
+        }
+      ],
+      "docs": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9999973159209807,
+          "layout": 1,
+          "strict": 0.9999973159209807,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        }
+      ],
+      "legacy": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9990101218703789,
+          "layout": 0.9987730157164566,
+          "strict": 0.9990101218703789,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9972683591700241,
+          "layout": 0.9947916979537248,
+          "strict": 0.9972683591700241,
+          "masked": 0
+        }
+      ],
+      "saas": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9989330794848506,
+          "layout": 0.9999225451364421,
+          "strict": 0.9989330794848506,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9997969295751766,
+          "layout": 0.9977097233597012,
+          "strict": 0.9995531483651864,
+          "masked": 0
+        }
+      ],
+      "shop": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9997007492690059,
+          "layout": 1,
+          "strict": 0.9997007492690059,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9993061966408324,
+          "layout": 1,
+          "strict": 0.9993061966408324,
+          "masked": 0
+        }
+      ],
+      "nimbus": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9996905952313315,
+          "layout": 1,
+          "strict": 0.9996905952313315,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9995554354227649,
+          "layout": 1,
+          "strict": 0.9995554354227649,
+          "masked": 0
+        },
+        {
+          "route": "/blog",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog",
+          "view": "mobile",
+          "similarity": 0.9987132399105955,
+          "layout": 0.9875461982173492,
+          "strict": 0.9987132399105955,
+          "masked": 0
+        },
+        {
+          "route": "/about",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0.011963511290563781
+        },
+        {
+          "route": "/about",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 0.9998373934164659,
+          "masked": 0.0390255800481722
+        },
+        {
+          "route": "/pricing",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/pricing",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-1",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-1",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-2",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-2",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/shop",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 0.999631811924428,
+          "masked": 0.05568214183993164
+        },
+        {
+          "route": "/shop",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 0.9995894126317963,
+          "masked": 0.04458073965580373
+        }
+      ]
+    },
+    "fullRun": {
+      "bento": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998074134493384,
+          "layout": 1,
+          "strict": 0.9998074134493384,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9984991328840626,
+          "layout": 0.9944025153727553,
+          "strict": 0.9984991328840626,
+          "masked": 0
+        }
+      ],
+      "blog": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998280679131742,
+          "layout": 1,
+          "strict": 0.9998280679131742,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        }
+      ],
+      "dash": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9998797498797499,
+          "layout": 1,
+          "strict": 0.9998797498797499,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.999902612796166,
+          "layout": 1,
+          "strict": 0.999902612796166,
+          "masked": 0
+        }
+      ],
+      "docs": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9999973159209807,
+          "layout": 1,
+          "strict": 0.9999973159209807,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        }
+      ],
+      "legacy": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9990101218703789,
+          "layout": 0.9987730157164566,
+          "strict": 0.9990101218703789,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9972683591700241,
+          "layout": 0.9947916979537248,
+          "strict": 0.9972683591700241,
+          "masked": 0
+        }
+      ],
+      "saas": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.986995068585668,
+          "layout": 0.8055998968416855,
+          "strict": 0.986995068585668,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9828199519593395,
+          "layout": 0.9382999999696896,
+          "strict": 0.9824251250333615,
+          "masked": 0
+        }
+      ],
+      "shop": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9997007492690059,
+          "layout": 1,
+          "strict": 0.9997007492690059,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9993061966408324,
+          "layout": 1,
+          "strict": 0.9993061966408324,
+          "masked": 0
+        }
+      ],
+      "nimbus": [
+        {
+          "route": "/",
+          "view": "desktop",
+          "similarity": 0.9996905952313315,
+          "layout": 1,
+          "strict": 0.9996905952313315,
+          "masked": 0
+        },
+        {
+          "route": "/",
+          "view": "mobile",
+          "similarity": 0.9995554354227649,
+          "layout": 1,
+          "strict": 0.9995554354227649,
+          "masked": 0
+        },
+        {
+          "route": "/blog",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog",
+          "view": "mobile",
+          "similarity": 0.9987132399105955,
+          "layout": 0.9875461982173492,
+          "strict": 0.9987132399105955,
+          "masked": 0
+        },
+        {
+          "route": "/about",
+          "view": "desktop",
+          "similarity": 0.9998060768881489,
+          "layout": 1,
+          "strict": 0.9998083968894871,
+          "masked": 0.011963511290563781
+        },
+        {
+          "route": "/about",
+          "view": "mobile",
+          "similarity": 0.999202861765919,
+          "layout": 1,
+          "strict": 0.9990713639643485,
+          "masked": 0.0390255800481722
+        },
+        {
+          "route": "/pricing",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/pricing",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-1",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-1",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-2",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/blog/post-2",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 1,
+          "masked": 0
+        },
+        {
+          "route": "/shop",
+          "view": "desktop",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 0.9996360644324187,
+          "masked": 0.05568214183993164
+        },
+        {
+          "route": "/shop",
+          "view": "mobile",
+          "similarity": 1,
+          "layout": 1,
+          "strict": 0.999547221361575,
+          "masked": 0.04458073965580373
+        }
+      ]
+    },
+    "saasRetest": [
+      {
+        "route": "/",
+        "view": "desktop",
+        "similarity": 0.9871896760520739,
+        "layout": 0.9525878450591524,
+        "strict": 0.9871896760520739,
+        "masked": 0
+      },
+      {
+        "route": "/",
+        "view": "mobile",
+        "similarity": 0.9997969295751766,
+        "layout": 0.9977097233597012,
+        "strict": 0.9995531483651864,
+        "masked": 0
+      }
+    ]
+  }
+}

@@ -15,7 +15,7 @@ const TRACKING = [[-0.05, 'tighter'], [-0.025, 'tight'], [0, 'normal'], [0.025, 
 const RADIUS = { 6: 'md', 8: 'lg', 12: 'xl', 16: '2xl', 24: '3xl' };
 const MAXW = { 320: 'xs', 384: 'sm', 448: 'md', 512: 'lg', 576: 'xl', 672: '2xl', 768: '3xl', 896: '4xl', 1024: '5xl', 1152: '6xl', 1280: '7xl' };
 const RESET = { display: null, position: 'static', inset: 'inset-auto', z: 'z-auto', flexDir: 'flex-row', flexWrap: 'flex-nowrap', justify: 'justify-normal', items: 'items-stretch', gap: 'gap-0', gridCols: 'grid-cols-none', gridFlow: 'grid-flow-row', colSpan: 'col-auto', rowSpan: 'row-auto', flex: 'flex-initial', self: 'self-auto', order: 'order-none', w: 'w-auto', h: 'h-auto', maxW: 'max-w-none', minW: 'min-w-0', maxH: 'max-h-none', minH: 'min-h-0', m: 'm-0', p: 'p-0', border: 'border-0', rounded: 'rounded-none', bg: 'bg-transparent', bgImg: 'bg-none', shadow: 'shadow-none', opacity: 'opacity-100', overflow: 'overflow-visible', clamp: 'line-clamp-none', transform: 'transform-none', filter: 'filter-none', backdrop: 'backdrop-filter-none', aspect: 'aspect-auto', objectFit: 'object-fill', list: 'list-none', decoration: 'no-underline', transition: 'transition-none', sr: 'not-sr-only' };
-export const INH_GROUP_KEYS = { textColor: ['color', '-webkit-text-fill-color'], fontFamily: ['font-family'], fontSize: ['font-size', 'line-height'], fontWeight: ['font-weight'], tracking: ['letter-spacing'], italic: ['font-style'], textAlign: ['text-align'], textTransform: ['text-transform'], whitespace: ['white-space'], textShadow: ['text-shadow'], cursor: ['cursor'] };
+export const INH_GROUP_KEYS = { textColor: ['color', '-webkit-text-fill-color'], fontFamily: ['font-family'], fontSize: ['font-size', 'line-height'], fontWeight: ['font-weight'], fontAxes: ['font-variation-settings', 'font-optical-sizing', 'font-stretch', 'font-feature-settings'], tracking: ['letter-spacing'], italic: ['font-style'], textAlign: ['text-align'], textTransform: ['text-transform'], whitespace: ['white-space'], textShadow: ['text-shadow'], cursor: ['cursor'] };
 const ROOT_SKIP = { cursor: 'auto', 'text-align': 'start', 'text-transform': 'none', 'white-space': 'normal', 'text-shadow': 'none', 'font-style': 'normal', 'letter-spacing': 0 };
 
 export const arb = (v) => String(v).trim().replace(/_/g, '\\_').replace(/\s+/g, '_');
@@ -151,6 +151,7 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     textColor: (e) => (e['-webkit-text-fill-color'] === '#00000000' ? 'text-transparent' : col('text', e.color)),
     fontFamily: (e) => { const f = firstFamily(e['font-family']); if (fontMap[f]) return `font-${fontMap[f]}`; const st = familyStack(e['font-family']); return st.includes(',') ? `font-[${arb(st)}]` : GENERIC_FAMILY.test(f) ? `font-[${f}]` : `font-['${arb(f)}']`; },
     fontSize: (e) => { const fs = e['font-size']; return `${TEXT[fs] ? 'text-' + TEXT[fs] : `text-[${fmt(fs)}px]`} ${leadingCls(e['line-height'])}`; },
+    fontAxes: (e) => INH_GROUP_KEYS.fontAxes.filter((k) => e[k]).map((k) => `[${k}:${arb(e[k].replace(/"/g, "'"))}]`).join(' '),
     fontWeight: (e) => (WEIGHT[e['font-weight']] ? `font-${WEIGHT[e['font-weight']]}` : `font-[${e['font-weight']}]`),
     tracking: (e) => trackingCls(e['letter-spacing']),
     italic: (e) => (/italic|oblique/.test(e['font-style'] || '') ? 'italic' : 'not-italic'),
@@ -200,7 +201,9 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     if (s['flex-wrap']) g.flexWrap = s['flex-wrap'] === 'wrap' ? 'flex-wrap' : s['flex-wrap'] === 'wrap-reverse' ? 'flex-wrap-reverse' : 'flex-nowrap';
     if (s['justify-content']) g.justify = JUSTIFY[s['justify-content']] || `justify-[${arb(s['justify-content'])}]`;
     if (s['align-items']) g.items = ITEMS[s['align-items']] || `items-[${arb(s['align-items'])}]`;
-    if (s['grid-template-columns']) {
+    if (s['grid-template-rows'] === 'subgrid') g.gridRows = 'grid-rows-subgrid';
+    if (/^subgrid/.test(s['grid-template-columns'])) g.gridCols = 'grid-cols-subgrid';
+    else if (s['grid-template-columns']) {
       // authored template (validated in the page to resolve to the same tracks) beats px→fr ratios: exact at any width
       const c = gridCols(s['grid-template-columns']);
       g.gridCols = s.gcv && (c.includes('[') || /auto-(fill|fit)/.test(s.gcv)) ? `grid-cols-[${arb(s.gcv)}]` : c;
@@ -306,12 +309,18 @@ export function createTw(tokens, { vh = 900, assetUrl = (u) => u, vars = null } 
     if (s.overflow && !(UA_OVERFLOW.has(t) && /^(clip|hidden)$/.test(s.overflow))) { const [ox, oy] = s.overflow.split(' '); g.overflow = !oy ? `overflow-${ox}` : `overflow-x-${ox} overflow-y-${oy}`; }
     if (s['line-clamp']) { g.clamp = `line-clamp-${s['line-clamp']}`; if (/^(-webkit-(inline-)?box|flow-root|block)$/.test(s.display || '')) delete g.display; if (g.overflow === 'overflow-hidden') delete g.overflow; }
     if (s.transform && !/transform|translate|rotate|scale/.test(anim)) g.transform = transformCls(s.transform);
+    for (const prop of ['translate', 'rotate', 'scale']) {
+      if (s[prop] && !anim.includes(prop)) g[prop] = `[${prop}:${arb(s[prop])}]`;
+    }
     if (s['transform-origin']) {
       const ORIGIN = { '50% 50%': 'origin-center', '50% 0%': 'origin-top', '100% 0%': 'origin-top-right', '100% 50%': 'origin-right', '100% 100%': 'origin-bottom-right', '50% 100%': 'origin-bottom', '0% 100%': 'origin-bottom-left', '0% 50%': 'origin-left', '0% 0%': 'origin-top-left' };
       g.origin = ORIGIN[s['transform-origin']] || `origin-[${arb(s['transform-origin'])}]`;
     }
     if (s.filter) g.filter = filterCls(s.filter);
-    if (s['backdrop-filter']) g.backdrop = filterCls(s['backdrop-filter'], 'backdrop-');
+    if (s['backdrop-filter']) {
+      const value = s['backdrop-filter'];
+      g.backdrop = vars && isDirty(value) ? `[backdrop-filter:var(${vars.add('backdrop', value)})]` : filterCls(value, 'backdrop-');
+    }
     if (s['mix-blend-mode']) g.blend = `mix-blend-${s['mix-blend-mode']}`;
     if (s['clip-path']) g.clip = vars && isDirty(s['clip-path']) ? `[clip-path:var(${vars.add('clip', s['clip-path'])})]` : `[clip-path:${arb(s['clip-path'])}]`;
     if (s['aspect-ratio']) { const a = s['aspect-ratio'].replace(/\s+/g, ''); g.aspect = a === '16/9' ? 'aspect-video' : a === '1/1' || a === '1' ? 'aspect-square' : `aspect-[${a}]`; }

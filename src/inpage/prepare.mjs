@@ -40,6 +40,20 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
   const SKIP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[aria-hidden="true"],[hidden],template,details:not([open])';
   const IGNORE = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|OPTION|OPTGROUP|BR|WBR|SOURCE|TRACK|PATH|G|DEFS|STOP|USE)$/i;
   const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map(); const initMeta = new Map();
+  // Observe only plausible motion targets. Exclude ordinary time-driven animations.
+  const tracks = new Map();
+  window.__sbTracks = new WeakMap();
+  const matrix = cs => cs.transform === 'none' ? 'matrix(1, 0, 0, 1, 0, 0)' : cs.transform;
+  function sample() {
+    for (const [el, track] of tracks) {
+      if (!el.isConnected || track.length >= 4) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < -step || r.top > innerHeight + step || !r.height || track.at(-1)?.y === scrollY) continue;
+      const cs = getComputedStyle(el);
+      const progress = (innerHeight - r.top) / (innerHeight + r.height);
+      track.push({y:scrollY, progress, opacity:cs.opacity, transform:matrix(cs)});
+    }
+  }
   let scannedCount = 0, rescans = 0;
   const parseMs = (v) => { const s = String(v || '').split(',')[0].trim(); const n = parseFloat(s); if (!Number.isFinite(n) || n <= 0) return 0; return Math.round(s.endsWith('ms') ? n : n * 1000); };
   const floating = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
@@ -52,6 +66,10 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
       const el = all[i]; if (seen.has(el)) continue; seen.add(el);
       if (IGNORE.test(el.tagName)) continue;
       const cs = getComputedStyle(el);
+      if (tracks.size < 180 && (cs.transform !== 'none' || cs.position === 'sticky' ||
+          /transform|opacity/.test(cs.willChange) || /parallax|scroll|sticky/i.test(el.className || '') ||
+          el.hasAttribute('data-scroll') || el.hasAttribute('data-parallax') || (cs.animationTimeline && cs.animationTimeline !== 'auto')) &&
+          !el.getAnimations().some(a => a.timeline === document.timeline && a.playState === 'running')) tracks.set(el, []);
       if (cs.display === 'none' || cs.display === 'contents' || !hidden(cs)) continue;
       if (cs.position === 'absolute' || cs.position === 'fixed' || cs.position === 'sticky') continue;
       // visibility is inherited: only the topmost hidden element of a subtree is a candidate
@@ -121,10 +139,13 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
     return pending;
   };
   scan();
+  sample();
   let y = 0, n = 0;
-  while (y < H() && n < maxSteps && Date.now() - t0 < budgetMs) {
-    y += step; to(y); n++;
+  while (y < H() && (!n || scrollY + innerHeight < H() - 1) && n < maxSteps && Date.now() - t0 < budgetMs) {
+    const stride = tracks.size ? Math.min(step, Math.max(100, Math.round((H() - innerHeight) / 3))) : step;
+    y += stride; to(y); n++;
     await sleep(120);
+    sample();
     const p = loadingNear();
     if (p.length) await Promise.race([Promise.all(p.map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }))), sleep(900)]);
     if (cands.size || reveal) {
@@ -138,6 +159,20 @@ export async function autoScrollInPage({ maxSteps = 90, budgetMs = 25000, restor
   to(restore ? start : 0);
   await sleep(350);
   if (!restore && window.scrollY !== 0) { document.documentElement.style.scrollBehavior = 'auto'; to(0); await sleep(200); }
+  for (const [el, track] of tracks) {
+    if (cands.has(el) || window.__sbRevealMap.has(el)) continue;
+    if (track.length < 3 || new Set(track.map(t => t.transform + '/' + t.opacity)).size < 3) continue;
+    // Scroll-driven values are reversible. Reject time-based motion and one-off reveals.
+    const cs = getComputedStyle(el);
+    if (track[0].y === scrollY && (matrix(cs) !== track[0].transform || cs.opacity !== track[0].opacity)) continue;
+    const root = cs.position === 'sticky' || cs.position === 'fixed' ||
+      track.some((t, i) => i && t.progress <= track[i-1].progress);
+    const points = track.map(t => ({
+      at: Math.max(0, Math.min(100, Math.round(1000 * (root ? t.y / Math.max(1, H() - innerHeight) : t.progress)) / 10)),
+      opacity: t.opacity, transform: t.transform
+    }));
+    window.__sbTracks.set(el, {root, points: [...new Map(points.map(t => [t.at, t])).values()]});
+  }
   // --- put back the revealed state of elements the page hid again ---
   let restored = 0;
   if (snaps.size) {

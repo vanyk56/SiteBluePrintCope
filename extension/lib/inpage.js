@@ -14,7 +14,7 @@
     const SKIP = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta', 'head', 'title', 'base', 'source', 'track', 'param', 'map', 'area', 'wbr']);
     const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'dfn', 'em', 'i', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'label', 'font']);
     const REPLACED = new Set(['img', 'svg', 'video', 'canvas', 'audio', 'iframe', 'embed', 'object']);
-    const INH = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-shadow', '-webkit-text-fill-color', 'cursor'];
+    const INH = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variation-settings', 'font-optical-sizing', 'font-stretch', 'font-feature-settings', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-shadow', '-webkit-text-fill-color', 'cursor'];
     const IX_SEL = 'a[href],button,[role="button"],[role="tab"],[data-tab],[data-w-tab],.w-tab-link,[data-radix-collection-item],input[type="submit"],input[type="button"],summary,[aria-expanded]';
   
     // ---------- colors ----------
@@ -189,11 +189,12 @@
       if (cs.opacity !== '1') s.opacity = +cs.opacity;
       { const lc = cs.webkitLineClamp || cs.getPropertyValue('-webkit-line-clamp'); if (lc && lc !== 'none' && parseInt(lc, 10) > 0) s['line-clamp'] = parseInt(lc, 10); }
       if (cs.transform !== 'none') s.transform = cs.transform;
+      for (const prop of ['translate','rotate','scale']) if (cs[prop] && cs[prop] !== 'none') s[prop] = cs[prop];
       if (cs.filter !== 'none') s.filter = colorsIn(cs.filter);
       const bdf = cs.backdropFilter || cs.webkitBackdropFilter; if (bdf && bdf !== 'none') s['backdrop-filter'] = bdf;
       if (cs.mixBlendMode !== 'normal') s['mix-blend-mode'] = cs.mixBlendMode;
       if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') s.overflow = cs.overflowX === cs.overflowY ? cs.overflowX : cs.overflowX + ' ' + cs.overflowY;
-      if (cs.clipPath && cs.clipPath !== 'none') s['clip-path'] = cs.clipPath.slice(0, 300);
+      if (cs.clipPath && cs.clipPath !== 'none') s['clip-path'] = cs.clipPath.replace(/url\("[^"]*#([^"]+)"\)/g, 'url(#$1)');
       if (disp.includes('flex')) {
         if (cs.flexDirection !== 'row') s['flex-direction'] = cs.flexDirection;
         if (cs.flexWrap !== 'nowrap') s['flex-wrap'] = cs.flexWrap;
@@ -205,6 +206,7 @@
         if (rg || cg) s.gap = [rg, cg];
       }
       if (disp.includes('grid')) {
+        if (/^subgrid/.test(cs.gridTemplateRows)) s['grid-template-rows'] = 'subgrid';
         if (cs.gridTemplateColumns !== 'none') s['grid-template-columns'] = cs.gridTemplateColumns.replace(/\[[^\]]*\]\s*/g, '').trim().slice(0, 300);
         if (cs.gridAutoFlow !== 'row') s['grid-auto-flow'] = cs.gridAutoFlow;
         if (cs.justifyItems && !['normal', 'stretch', 'legacy'].includes(cs.justifyItems)) s['justify-items'] = cs.justifyItems;
@@ -434,7 +436,7 @@
       const rec = { type: t, w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left + sx), y: Math.round(r.top + sy) };
       try { el.setAttribute('data-sb-media', String(media.length)); } catch (e) {}
       if (t === 'video') { const so = el.querySelector('source'); rec.src = abs(el.currentSrc || el.src || (so && so.src) || ''); if (el.poster) rec.poster = abs(el.poster); rec.autoplay = el.autoplay; rec.loop = el.loop; rec.muted = el.muted; }
-      else if (t === 'iframe') { rec.src = abs(el.src || el.getAttribute('data-src') || ''); rec.title = el.title || ''; }
+      else if (t === 'iframe') { rec.src = abs(el.src || el.getAttribute('data-src') || ''); rec.title = el.title || ''; rec.sameOrigin = !!el.contentDocument; }
       else if (t === 'canvas') rec.note = 'canvas/WebGL — рисуется скриптом';
       else rec.src = abs(el.src || el.data || '');
       media.push(rec); return media.length - 1;
@@ -534,7 +536,9 @@
       if (fade) { delete s.opacity; node.fade = 1; if (s.transform && /^matrix\(1, 0, 0, 1, [-\d.]+, [-\d.]+\)$/.test(s.transform)) delete s.transform; }
       const revInfo = (window.__sbRevealMap && window.__sbRevealMap.get && window.__sbRevealMap.get(el)) || null;
       const aosAttr = el.getAttribute('data-aos') || el.getAttribute('data-animate') || el.getAttribute('data-scroll') || '';
-      if (revInfo || aosAttr || fade) {
+      const motion = window.__sbTracks?.get(el);
+      if (motion?.points.length >= 2) node.motion = motion;
+      else if (revInfo || aosAttr || fade) {
         let preset = (revInfo && revInfo.preset) || 'fade-up';
         if (aosAttr) {
           if (/zoom|scale/i.test(aosAttr)) preset = 'zoom-in';
@@ -956,7 +960,7 @@
       const scan = (rules, base, depth) => {
         for (const rule of rules) {
           try {
-            if (rule.type === 5) fontFaces.push({ family: (rule.style.getPropertyValue('font-family') || '').replace(/["']/g, '').trim(), src: (rule.style.getPropertyValue('src') || '').slice(0, 1500), weight: rule.style.getPropertyValue('font-weight') || '400', style: rule.style.getPropertyValue('font-style') || 'normal', display: rule.style.getPropertyValue('font-display') || '', unicodeRange: (rule.style.getPropertyValue('unicode-range') || '').slice(0, 2000), base });
+            if (rule.type === 5) fontFaces.push({ family: (rule.style.getPropertyValue('font-family') || '').replace(/["']/g, '').trim(), src: (rule.style.getPropertyValue('src') || '').slice(0, 1500), weight: rule.style.getPropertyValue('font-weight') || '400', style: rule.style.getPropertyValue('font-style') || 'normal', stretch: rule.style.getPropertyValue('font-stretch'), variation: rule.style.getPropertyValue('font-variation-settings'), display: rule.style.getPropertyValue('font-display') || '', unicodeRange: (rule.style.getPropertyValue('unicode-range') || '').slice(0, 2000), base });
             else if (rule.type === 7) {
               if (!keyframes[rule.name] && rule.cssText && rule.cssText.length <= 16000) keyframes[rule.name] = rule.cssText;
             }
@@ -985,16 +989,16 @@
         for (const f of (window.__sbFontFaces ? window.__sbFontFaces() : [])) {
           const d = f.descriptors || {};
           if (f.data && f.data.length > 4e6) continue;
-          fontFaces.push({ family: f.family, src: f.data ? 'url("' + f.data + '")' : String(f.src || '').slice(0, 1500), weight: d.weight || '400', style: d.style || 'normal', display: d.display || '', unicodeRange: d.unicodeRange || '', base: location.href, js: true, allowData: !!f.data });
+          fontFaces.push({ family: f.family, src: f.data ? 'url("' + f.data + '")' : String(f.src || '').slice(0, 1500), weight: d.weight || '400', style: d.style || 'normal', stretch: d.stretch, variation: d.variationSettings, display: d.display || '', unicodeRange: d.unicodeRange || '', base: location.href, js: true, allowData: !!f.data });
         }
       } catch (e) {}
       for (let i = 0; i < rootCS.length; i++) { const p = rootCS[i]; if (p && p.startsWith('--')) names.add(p); }
-      for (const n of [...names].slice(0, 900)) {
-        const v = rootCS.getPropertyValue(n).trim(); if (!v) continue;
+      for (const n of [...names].slice(0, 2000)) {
+        const v = rootCS.getPropertyValue(n).trim(); if (!v || v.length > 512) continue;
         let hex = null;
         if (CSS.supports('color', v) && !/^(inherit|initial|unset|currentcolor|transparent)$/i.test(v)) hex = toHex(v);
         else if (/^\d+(\.\d+)?(deg)?\s+\d+(\.\d+)?%\s+\d+(\.\d+)?%$/.test(v)) hex = toHex('hsl(' + v + ')');
-        cssVars[n] = hex ? { v: v.slice(0, 120), hex } : { v: v.slice(0, 200) };
+        cssVars[n] = hex ? { v, hex } : { v };
       }
       try { document.fonts.forEach((f) => { if (f.status === 'loaded') loadedFonts.push({ family: f.family.replace(/["']/g, ''), weight: f.weight, style: f.style, unicodeRange: f.unicodeRange && f.unicodeRange !== 'U+0-10FFFF' ? f.unicodeRange.slice(0, 2000) : '' }); }); } catch (e) {}
       try { const set = new Set(); for (const ch of (document.body.innerText || '').slice(0, 300000)) { set.add(ch); if (set.size >= 4000) break; } usedChars = [...set].join(''); } catch (e) {}
@@ -1105,6 +1109,57 @@
     })();
     let ovSeq = 0;
     window.__sb = {
+      async theme() {
+        const button = [...document.querySelectorAll('header button, nav button, [role=banner] button, header [role=switch], nav [role=switch]')]
+          .find(el => vis(el) && !el.closest('form,a') && /toggle theme|theme toggle|switch.{0,30}(dark|light)|dark mode|light mode|сменить тему|переключить тему|цветов.{0,6}тем|тёмн.{0,6}тем/i.test(
+            [el.title, el.getAttribute('aria-label'), el.textContent?.slice(0,100)].join(' ')));
+        const trigger = elNode.get(button)?.i;
+        if (trigger == null) return;
+        const props = ['color','background-color','border-top-color','fill','stroke'];
+        const read = el => {
+          const c = getComputedStyle(el);
+          return props.map(k => toHex(c.getPropertyValue(k)));
+        };
+        const before = new Map();
+        for (const [el, n] of elNode) before.set(n.i, read(el));
+        const saved = new Map();
+        try { for (const k of Object.keys(localStorage)) if (/theme|color.mode/i.test(k)) saved.set(k, localStorage.getItem(k)); } catch {}
+        const htmlRoot = document.documentElement;
+        const mode = htmlRoot.dataset.theme;
+        const system = htmlRoot.dataset.themeChoice === 'system';
+        button.click();
+        await new Promise(r => setTimeout(r, 420));
+        // Docusaurus cycles system → light → dark. System and light can be identical.
+        if (system && /^(light|dark)$/.test(mode) && htmlRoot.dataset.theme === mode &&
+            htmlRoot.dataset.themeChoice === mode) {
+          htmlRoot.dataset.theme = mode === 'light' ? 'dark' : 'light';
+          await new Promise(r => setTimeout(r, 150));
+        }
+        try {
+          for (const k of Object.keys(localStorage)) if (/theme|color.mode/i.test(k) && !saved.has(k)) localStorage.removeItem(k);
+          for (const [k,v] of saved) localStorage.setItem(k,v);
+        } catch {}
+        const vars = {}, changes = {};
+        const root = getComputedStyle(document.documentElement);
+        for (const key of Array.from(root).filter(k => k.startsWith('--')).slice(0,2000)) {
+          const v = root.getPropertyValue(key).trim();
+          if (v && v.length <= 512) vars[key] = {v};
+        }
+        for (const [el,n] of elNode) {
+          if (!el.isConnected) continue;
+          const old = before.get(n.i), next = read(el), diff = {};
+          props.forEach((k,i) => {
+            if (next[i] && next[i] !== old[i]) diff[k === 'border-top-color' ? 'border-color' : k] = next[i];
+          });
+          if (el === document.body && next[1] === '#00000000') {
+            const bg = toHex(getComputedStyle(htmlRoot).backgroundColor);
+            if (bg && bg !== '#00000000') diff['background-color'] = bg;
+          }
+          if (Object.keys(diff).length) changes[n.i] = diff;
+        }
+        if (Object.keys(changes).length || Object.keys(vars).some(k => vars[k].v !== cssVars[k]?.v))
+          return { trigger, vars, changes };
+      },
       hoverState(id) { const el = q(id); if (!el) return null; const kids = [...el.querySelectorAll('svg, img, span, i')].slice(0, 3); const host = el.closest('li') || el.parentElement; return { self: pick(el), kids: kids.map(pick), hostText: host ? (host.innerText || '').trim().slice(0, 3000) : '' }; },
       openDetails() { const out = []; document.querySelectorAll('details').forEach((d) => { const sm = d.querySelector('summary'); d.open = true; const qq = sm ? (sm.innerText || '').trim() : ''; let aa = (d.innerText || '').trim(); if (aa.startsWith(qq)) aa = aa.slice(qq.length).trim(); if (qq || aa) out.push({ q: qq.slice(0, 300), a: aa.slice(0, 3000) }); }); return out; },
       tabPanel(id) {
@@ -1129,8 +1184,49 @@
           const scope = (list && list.parentElement) || document;
           panel = [...scope.querySelectorAll('[role="tabpanel"], .w-tab-pane.w--tab-active, [data-state="active"][role="tabpanel"]')].find(vis) || null;
         }
+        if (!vis(panel)) {
+          const scope = tab.closest('[role=tablist]') || tab.parentElement;
+          const sibling = scope?.nextElementSibling;
+          if (vis(sibling) && sibling.querySelector('img,table,article') && !sibling.querySelector('[role=tab]')) panel = sibling;
+        }
         const images = panel ? [...panel.querySelectorAll('img')].slice(0, 8).map((im) => ({ src: im.currentSrc || im.src || '', alt: im.getAttribute('alt') || '' })).filter((x) => x.src) : [];
-        return { label: (tab.innerText || '').trim().slice(0, 120), text: panel ? (panel.innerText || '').trim().slice(0, 5000) : '', images };
+        // Keep structural content only. Never copy HTML, event handlers or source scripts.
+        let count = 0, chars = 0;
+        const snapshot = (el, depth = 0) => {
+          if (depth > 10 || ++count > 120 || chars > 6000) return null;
+          if (el.nodeType === 3) {
+            const value = el.textContent.slice(0,2000);
+            chars += value.length;
+            return value;
+          }
+          if (el.nodeType !== 1 || /^(script|style|iframe|form|input|template|svg|noscript)$/.test(el.localName) || el.hidden) return null;
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+          const node = {tag:el.localName};
+          if (node.tag === 'img') {
+            node.image = images.findIndex(im => im.src === (el.currentSrc || el.src));
+            node.width = Math.round(el.getBoundingClientRect().width);
+          }
+          else {
+            if (el.localName === 'a' && /^https?:/.test(el.href)) node.href = el.href;
+            node.children = [...el.childNodes].slice(0,120).map(c => snapshot(c, depth+1)).filter(Boolean);
+          }
+          const style = {};
+          if (['grid','flex','inline-flex'].includes(cs.display)) {
+            style.display = cs.display;
+            style.gap = cs.gap;
+            if (cs.display === 'grid') style.gridTemplateColumns = cs.gridTemplateColumns;
+            else style.flexDirection = cs.flexDirection;
+          }
+          if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)') style.backgroundColor = cs.backgroundColor;
+          if (cs.padding !== '0px') style.padding = cs.padding;
+          if (cs.borderRadius !== '0px') style.borderRadius = cs.borderRadius;
+          if (el.parentElement && cs.color !== getComputedStyle(el.parentElement).color) style.color = cs.color;
+          if (Object.keys(style).length) node.style = style;
+          return node;
+        };
+        const dom = panel && !panel.contains(tab) ? snapshot(panel) : null;
+        return { dom, panelId: elNode.get(panel)?.i, label: (tab.innerText || '').trim().slice(0, 120), text: panel ? (panel.innerText || '').trim().slice(0, 5000) : '', images };
       },
       expandedText(id) { const el = q(id); if (!el) return null; const ctl = el.getAttribute('aria-controls'); let region = ctl ? document.getElementById(ctl) : null; if (!region) region = el.nextElementSibling || (el.parentElement && el.parentElement.nextElementSibling); const label = (el.innerText || '').trim(); let text = region && vis(region) ? (region.innerText || '').trim() : ''; if (text.startsWith(label)) text = text.slice(label.length).trim(); return { label: label.slice(0, 300), text: text.slice(0, 3000), expanded: el.getAttribute('aria-expanded') }; },
       findBurger() {
@@ -1572,6 +1668,20 @@
     const SKIP = 'dialog,[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[aria-hidden="true"],[hidden],template,details:not([open])';
     const IGNORE = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|OPTION|OPTGROUP|BR|WBR|SOURCE|TRACK|PATH|G|DEFS|STOP|USE)$/i;
     const cands = new Set(); const seen = new WeakSet(); const snaps = new Map(); const initTf = new Map(); const initMeta = new Map();
+    // Observe only plausible motion targets. Exclude ordinary time-driven animations.
+    const tracks = new Map();
+    window.__sbTracks = new WeakMap();
+    const matrix = cs => cs.transform === 'none' ? 'matrix(1, 0, 0, 1, 0, 0)' : cs.transform;
+    function sample() {
+      for (const [el, track] of tracks) {
+        if (!el.isConnected || track.length >= 4) continue;
+        const r = el.getBoundingClientRect();
+        if (r.bottom < -step || r.top > innerHeight + step || !r.height || track.at(-1)?.y === scrollY) continue;
+        const cs = getComputedStyle(el);
+        const progress = (innerHeight - r.top) / (innerHeight + r.height);
+        track.push({y:scrollY, progress, opacity:cs.opacity, transform:matrix(cs)});
+      }
+    }
     let scannedCount = 0, rescans = 0;
     const parseMs = (v) => { const s = String(v || '').split(',')[0].trim(); const n = parseFloat(s); if (!Number.isFinite(n) || n <= 0) return 0; return Math.round(s.endsWith('ms') ? n : n * 1000); };
     const floating = (el) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
@@ -1584,6 +1694,10 @@
         const el = all[i]; if (seen.has(el)) continue; seen.add(el);
         if (IGNORE.test(el.tagName)) continue;
         const cs = getComputedStyle(el);
+        if (tracks.size < 180 && (cs.transform !== 'none' || cs.position === 'sticky' ||
+            /transform|opacity/.test(cs.willChange) || /parallax|scroll|sticky/i.test(el.className || '') ||
+            el.hasAttribute('data-scroll') || el.hasAttribute('data-parallax') || (cs.animationTimeline && cs.animationTimeline !== 'auto')) &&
+            !el.getAnimations().some(a => a.timeline === document.timeline && a.playState === 'running')) tracks.set(el, []);
         if (cs.display === 'none' || cs.display === 'contents' || !hidden(cs)) continue;
         if (cs.position === 'absolute' || cs.position === 'fixed' || cs.position === 'sticky') continue;
         // visibility is inherited: only the topmost hidden element of a subtree is a candidate
@@ -1653,10 +1767,13 @@
       return pending;
     };
     scan();
+    sample();
     let y = 0, n = 0;
-    while (y < H() && n < maxSteps && Date.now() - t0 < budgetMs) {
-      y += step; to(y); n++;
+    while (y < H() && (!n || scrollY + innerHeight < H() - 1) && n < maxSteps && Date.now() - t0 < budgetMs) {
+      const stride = tracks.size ? Math.min(step, Math.max(100, Math.round((H() - innerHeight) / 3))) : step;
+      y += stride; to(y); n++;
       await sleep(120);
+      sample();
       const p = loadingNear();
       if (p.length) await Promise.race([Promise.all(p.map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }))), sleep(900)]);
       if (cands.size || reveal) {
@@ -1670,6 +1787,20 @@
     to(restore ? start : 0);
     await sleep(350);
     if (!restore && window.scrollY !== 0) { document.documentElement.style.scrollBehavior = 'auto'; to(0); await sleep(200); }
+    for (const [el, track] of tracks) {
+      if (cands.has(el) || window.__sbRevealMap.has(el)) continue;
+      if (track.length < 3 || new Set(track.map(t => t.transform + '/' + t.opacity)).size < 3) continue;
+      // Scroll-driven values are reversible. Reject time-based motion and one-off reveals.
+      const cs = getComputedStyle(el);
+      if (track[0].y === scrollY && (matrix(cs) !== track[0].transform || cs.opacity !== track[0].opacity)) continue;
+      const root = cs.position === 'sticky' || cs.position === 'fixed' ||
+        track.some((t, i) => i && t.progress <= track[i-1].progress);
+      const points = track.map(t => ({
+        at: Math.max(0, Math.min(100, Math.round(1000 * (root ? t.y / Math.max(1, H() - innerHeight) : t.progress)) / 10)),
+        opacity: t.opacity, transform: t.transform
+      }));
+      window.__sbTracks.set(el, {root, points: [...new Map(points.map(t => [t.at, t])).values()]});
+    }
     // --- put back the revealed state of elements the page hid again ---
     let restored = 0;
     if (snaps.size) {
@@ -1957,19 +2088,20 @@
         const baseSet = new Set(base.lines);
         const active = tabs.find((t) => t.active) || tabs[0];
         const rec = { group: g, labels: tabs.map((t) => t.text), active: active.text, heuristic: !!active.heur, baseHeads: base.heads.slice(0, 300), items: [] };
+        const originalPanel = sb.tabPanel(active.id);
         for (const t of tabs.slice(0, 16)) {
           if (over()) break;
           if (t !== active) { if (!(await press(q(t.id)))) break; await sleep(260); }
-          const p = sb.tabPanel(t.id);
+          const p = t === active ? originalPanel : sb.tabPanel(t.id);
           const snap = t === active ? base : sb.region(ids);
           if (!snap) continue;
           const now = new Set(snap.lines);
           const added = snap.lines.filter((l) => !baseSet.has(l));
           const gone = base.lines.filter((l) => !now.has(l)); const removed = gone.length;
-          rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
+          rec.items.push({ id: t.id, label: (p && p.label) || t.text, active: t === active, panel: p && p.text ? p.text.slice(0, 5000) : '', panelId: p?.panelId, panelDom: p?.dom, panelImages: p && Array.isArray(p.images) ? p.images : undefined, added: added.join('\n').slice(0, 5000), addedLines: added.length, removed, removedText: gone.join('\n').slice(0, 5000), heads: snap.heads.slice(0, 300) });
         }
         await press(q(active.id)); await sleep(200);
-        if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel))) res.tabGroups.push(rec);
+        if (rec.items.some((x) => !x.active && (x.addedLines || x.removed || x.panel || x.panelImages?.length || x.panelDom))) res.tabGroups.push(rec);
       }
   
       // ---------- aria-expanded accordions ----------

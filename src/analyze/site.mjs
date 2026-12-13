@@ -1,3 +1,4 @@
+import { prepareEffects } from '../output/page-effects.mjs';
 // Stage 2: deterministic site model — tokens, icons, routes, React components (TSX), section facts, hidden content.
 import path from 'node:path';
 import { CssVarRegistry } from './cssvars.mjs';
@@ -105,7 +106,7 @@ export function buildSite(data, opts = {}) {
     if (/^(#|mailto:|tel:|sms:)/i.test(href)) return { href, internal: false };
     let u; try { u = new URL(href); } catch { return { href, internal: false }; }
     if (!/^https?:$/.test(u.protocol)) return { href, internal: false };
-    if (!sameSite(href, origin, true) || new URL(origin).hostname.replace(/^www\./, '') !== u.hostname.replace(/^www\./, '')) return { href, internal: false };
+    if (!routes.has(normalizeUrl(href)) && (!sameSite(href, origin, true) || new URL(origin).hostname.replace(/^www\./, '') !== u.hostname.replace(/^www\./, ''))) return { href, internal: false };
     const r = routes.get(normalizeUrl(href));
     let p = r || ((() => { try { return decodeURIComponent(u.pathname); } catch { return u.pathname; } })().replace(/\/+$/, '') || '/');
     if (!r && u.search) p += u.search;
@@ -121,8 +122,11 @@ export function buildSite(data, opts = {}) {
   const pagesWithSig = new Map();
   const topPagesWithSig = new Map();
   for (const p of P) {
+    prepareEffects(p);
     for (const s of p.sections) {
-      s._sig = sigOf(s);
+      const styles = [];
+      walkTree(s.node, n => styles.push([n.effectClass, n.s?.color, n.s?.['background-color'], n.img != null ? p.raw.images?.[n.img]?.src : null]));
+      s._sig = sigOf(s) + '|' + sha(JSON.stringify(styles), 10);
       if (!GLOBAL_TYPES.has(s.type)) continue;
       if (!pagesWithSig.has(s._sig)) pagesWithSig.set(s._sig, new Set());
       pagesWithSig.get(s._sig).add(p.slug);
@@ -158,12 +162,21 @@ export function buildSite(data, opts = {}) {
       const bst = burger.style || {};
       if (links.length) menu = { links, bg: opaqueHex(bst.bg) || tokens.roles.background || '#ffffff', fg: opaqueHex(bst.color) || tokens.roles.foreground || '#111111' };
     }
+    const tabGroups = p.rec.probes?.tabGroups || [];
+    // A tablist can filter a single large collection. Preserve its existing
+    // data-driven filter instead of replacing that collection with a truncated panel.
+    const isFilter = g => g.items.some(it => !it.active && it.removed > 0 && !it.addedLines &&
+      it.heads?.length && it.heads.length < g.baseHeads?.length && it.heads.every(h => g.baseHeads.includes(h)));
+    const richTabs = tabGroups.filter(g => g.items?.length > 1 && g.items.length === g.labels?.length && !isFilter(g) &&
+      g.items.every(it => it.panelDom) && p.byId.has(g.items.find(it => it.active)?.panelId) &&
+      g.items.some(it => it.panelImages?.length || /"tag":"(table|article|figure|ul|ol)"/.test(JSON.stringify(it.panelDom))));
     const ctx = {
+      richTabs,
       tw, bp, vw: raw.viewport.w, vp: { w: raw.viewport.w, h: raw.viewport.h }, E: p.eff, P: p.parent, bodyEff: p.eff.get(raw.tree.i) || {}, mob: p.mob, maxChars: opts.maxSectionChars || 80000,
       current: null,
       iconFor: (N, isMob) => { const rec = N.svg >= 0 ? (isMob ? p.mobSvgRecs : p.svgRecs)[N.svg] : null; if (!rec) return { big: true }; if (ctx.current) rec.where.add(ctx.current); return { name: rec.name }; },
       imgFor: (N, isMob) => { const im = (isMob ? p.mob.raw.images : raw.images)[N.img]; if (!im) return null; return { src: im.local || assetsBy.get(im.src) || im.src, alt: im.alt, lazy: im.lazy }; },
-      mediaFor: (N, isMob) => { const m = ((isMob ? p.mob.raw.media : raw.media) || [])[N.m]; if (!m) return null; return { ...m, src: m.local || assetsBy.get(m.src) || m.src, poster: m.posterLocal || assetsBy.get(m.poster) || m.poster }; },
+      mediaFor: (N, isMob) => { const m = ((isMob ? p.mob.raw.media : raw.media) || [])[N.m]; if (!m) return null; return { ...m, src: m.local || assetsBy.get(m.src) || m.src, poster: m.posterLocal || assetsBy.get(m.poster) || m.snapshot || m.poster }; },
       linkFor,
       hoverFor: (D) => {
         const filterAuthored = (map) => {
@@ -222,6 +235,16 @@ export function buildSite(data, opts = {}) {
       hidden: { details: { get: (q) => detailsMap.get(norm(q)) }, expand: expandMap, dropdowns: (p.rec.probes && p.rec.probes.dropdowns) || [], burger, menu, dialogs: dialogMap, cart: !!cart },
     };
     const sk = createSkeleton(ctx);
+    // A portal wrapper often has zero height. Section detection deliberately skips it,
+    // but its fixed dialog and blur layer are visible in the initial viewport.
+    const rendered = new Set();
+    for (const section of p.sections) walkTree(section.node, n => rendered.add(n.i));
+    const floating = kids(raw.tree).find(n => !rendered.has(n.i) && n.r?.[3] === 0 &&
+      kids(n).some(c => !rendered.has(c.i) && c.a?.role === 'dialog' && c.s?.position === 'fixed' && c.r[2] > 0));
+    if (floating) {
+      const r = sk.renderSection({node:floating, type:'content', name:'OpeningDialog'});
+      p.openingDialog = sk.sectionFile(r);
+    }
     p.blocks = [];
     const prefix = p === home ? '' : pascal(p.slug.replace(/__/g, ' '), 3);
     // a header/footer inside an expanded wrapper (a sidebar/TOC column of a grid layout) is not a layout-level global:
@@ -237,7 +260,7 @@ export function buildSite(data, opts = {}) {
       ctx.current = null;
       // tabs / catalog filters / add-to-cart / active route nav in global header -> working client state
       const enh = enhanceSection(sk.sectionFile(r), r, {
-        tabGroups: (p.rec.probes && p.rec.probes.tabGroups) || [],
+        tabGroups: tabGroups.filter(g => !richTabs.includes(g)),
         lang: opts.lang || 'ru',
         catalogTools: opts.catalogTools === true,
         cart: !!cart,

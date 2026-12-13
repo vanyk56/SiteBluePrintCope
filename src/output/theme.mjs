@@ -1,3 +1,4 @@
+import { variableDiff } from './page-effects.mjs';
 // Stage 3: generates app/globals.css for Tailwind CSS v4 (@import "tailwindcss", @font-face with unicode-range,
 // @theme tokens: colors, fonts, shadows, animations & @keyframes, plus @theme static for long/data-URI values).
 
@@ -10,6 +11,9 @@ const firstFamilyOf = (stack) => String(stack || '').split(',')[0].replace(/["']
 export function buildGlobalsCss(site) {
   const t = site.tokens || {};
   const lines = ['@import "tailwindcss";', ''];
+
+  const source = variableDiff(site.home?.raw?.cssVars);
+  if (source) lines.push(':root{' + source + '}', '');
 
   // 1. Long / data-URI CSS custom properties (CssVarRegistry)
   if (site.cssVars && typeof site.cssVars.css === 'function') {
@@ -34,6 +38,8 @@ export function buildGlobalsCss(site) {
       lines.push('@font-face {');
       lines.push(`  font-family: "${String(f.family || '').replace(/"/g, '')}";`);
       lines.push(`  src: url("${srcUrl}")${fmt ? ` format("${fmt}")` : ''};`);
+      if (f.stretch && /^[\d.% ]+$/.test(f.stretch)) lines.push(`  font-stretch: ${f.stretch};`);
+      if (f.variation && !/[;{}<>]/.test(f.variation)) lines.push(`  font-variation-settings: ${f.variation};`);
       if (f.weight) lines.push(`  font-weight: ${f.weight};`);
       if (f.style && f.style !== 'normal') lines.push(`  font-style: ${f.style};`);
       lines.push(`  font-display: ${f.display || 'swap'};`);
@@ -109,6 +115,9 @@ export function buildGlobalsCss(site) {
   if (num(be['font-size']) && be['font-size'] > 0) lines.push(`  font-size: ${r3(be['font-size'])}px;`);
   if (num(be['line-height']) && be['line-height'] > 0) lines.push(`  line-height: ${r3(be['line-height'])};`);
   else if (be['line-height'] === 'normal') lines.push('  line-height: normal;');
+  for (const prop of ['font-variation-settings','font-optical-sizing','font-stretch','font-feature-settings']) {
+    if (be[prop] && !/[;{}<>]/.test(be[prop])) lines.push(`  ${prop}: ${be[prop]};`);
+  }
   if (num(be['font-weight']) && be['font-weight'] !== 400) lines.push(`  font-weight: ${be['font-weight']};`);
   if (num(be['letter-spacing']) && be['letter-spacing'] !== 0) lines.push(`  letter-spacing: ${r3(be['letter-spacing'])}em;`);
   if (be['font-style'] && be['font-style'] !== 'normal') lines.push(`  font-style: ${be['font-style']};`);

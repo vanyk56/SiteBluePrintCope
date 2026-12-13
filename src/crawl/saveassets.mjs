@@ -14,10 +14,12 @@ export const URL_RX = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)\s
  * @param {AssetStore} assets
  * @param {Map} fonts      shared map of font faces across pages: key → { family, weight, style, url, subset, web }
  */
-export async function saveRawAssets(raw, assets, fonts = new Map(), { timeoutMs = 180000 } = {}) {
+export async function saveRawAssets(raw, assets, fonts = new Map(), { timeoutMs = 180000, panelImages = [] } = {}) {
   const jobs = [];
   const set = (p, fn) => jobs.push(p.then((w) => { if (w) fn(w); }));
   (raw.images || []).forEach((im) => { if (im.src) set(assets.save(im.src, 'images', im.alt || (im.logo ? 'logo' : '')), (w) => { im.local = w; }); });
+  for (const im of panelImages) if (/^https?:/i.test(im.src))
+    set(assets.save(im.src, 'images', 'tab'), w => { im.local = w; });
   (raw.bgImages || []).forEach((b) => { if (b.src) set(assets.save(b.src, 'images', 'bg'), (w) => { b.local = w; }); });
   (raw.media || []).forEach((m) => {
     if (m.poster) set(assets.save(m.poster, 'images', 'poster'), (w) => { m.posterLocal = w; });
@@ -33,7 +35,7 @@ export async function saveRawAssets(raw, assets, fonts = new Map(), { timeoutMs 
   for (const f of fontUrlsFromFaces(raw.fontFaces || [])) {
     if (used.size && !used.has(f.family.toLowerCase())) continue;
     if (f.unicodeRange && chars.length && !rangeHits(f.unicodeRange, chars)) continue;
-    const k = `${f.family}|${f.weight}|${f.style}|${f.unicodeRange || ''}`; if (byFace.has(k)) continue; byFace.set(k, f);
+    const k = `${f.family}|${f.weight}|${f.style}|${f.stretch || ''}|${f.variation || ''}|${f.unicodeRange || ''}`; if (byFace.has(k)) continue; byFace.set(k, f);
   }
   for (const [key, f] of byFace) {
     if (fonts.has(key)) continue;

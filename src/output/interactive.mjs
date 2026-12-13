@@ -1,3 +1,4 @@
+import { PANELS } from './panels.mjs';
 // Stage 3: interactive client state for the generated Next.js 16 project (tabs, catalog filter/search/sort,
 // cart drawer/buttons, modal dialogs, mobile menu, disclosure/accordions, and scroll/hover animations).
 import { jsEsc, jsxText } from '../analyze/skeleton.mjs';
@@ -499,6 +500,7 @@ export function AnimateOnScroll({
 `;
 
 export const INTERACTIVE_FILES = {
+  'components/interactive/Panels.tsx': PANELS,
   'lib/catalog.ts': CATALOG_TS,
   'components/interactive/Cart.tsx': CART_TSX,
   'components/interactive/Modal.tsx': MODAL_TSX,
@@ -596,6 +598,8 @@ export function menuLinks(burger, pageLinks = [], linkFor = (h) => ({ href: h, i
 }
 
 const IMPORT_GROUP = {
+  TabPanel: '@/components/interactive/Panels',
+  PortalMenu: '@/components/interactive/Panels',
   AddToCart: '@/components/interactive/Cart',
   CartButton: '@/components/interactive/Cart',
   CartProvider: '@/components/interactive/Cart',

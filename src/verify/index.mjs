@@ -7,7 +7,7 @@ import fsp from 'node:fs/promises';
 import { launchBrowser, newContext } from '../browser.mjs';
 import { loadCrawl, buildSite } from '../analyze/site.mjs';
 import { kids, textOf } from '../analyze/tree.mjs';
-import { autoScroll, waitAssets } from '../crawl/pageops.mjs';
+import { autoScroll, waitAssets, settle } from '../crawl/pageops.mjs';
 import { log, color } from '../log.mjs';
 import { ensureDir, writeText, exists, truncate, sleep } from '../util.mjs';
 
@@ -180,7 +180,7 @@ export async function verify(dir, opts = {}) {
           try { await page.goto(url, { waitUntil: 'load', timeout: 90000 }); }
           catch (e) { R.fatal = `не открылась: ${String(e.message).split('\n')[0]}`; log.warn(`${p.route} (${V.name}): ${R.fatal}`); continue; }
           reachable++;
-          await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+          await settle(page);
           await autoScroll(page, { budgetMs: 15000 });
           await waitAssets(page, 8000);
           await page.evaluate(() => window.scrollTo(0, 0)); await sleep(400);
