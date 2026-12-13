@@ -1,5 +1,6 @@
-# site-blueprint 2.0
+# site-blueprint 2.2
 
+[![Release](https://img.shields.io/badge/release-v2.2.0-10b981)](https://github.com/vanyk56/SiteBluePrintCope/releases/tag/v2.2.0)
 [![CI](https://github.com/vanyk56/SiteBluePrintCope/actions/workflows/ci.yml/badge.svg)](https://github.com/vanyk56/SiteBluePrintCope/actions)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20.12-brightgreen)](https://nodejs.org)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16%20%2B%20React%2019-black)](https://nextjs.org)
@@ -17,6 +18,30 @@
  (ваш браузер): ZIP или         вкладки / модалки / меню              LLM-разбор → блюпринт              VERIFICATION_REPORT.md
  POST в `listen` :3005
 ```
+
+## Что нового в 2.2
+
+Фокус релиза — качество на реальных многостраничных сайтах: разделы/вкладки сайта, сложные анимации, внутренние табы и устойчивость сборки на продакшн-вёрстке (проверено на Linear, Stripe, Vercel, Supabase, Framer, Webflow, Tailwind CSS, Astro, Radix, Shadcn, Playwright, Resend, Cal, Neon) без просадок на эталонном бенчмарке (**~100.0%**).
+
+- **Многостраничность, вкладки сайта и SPA-роутинг (`src/crawl/policy.mjs`, `src/crawl/robots.mjs`):**
+  - многошаговый разбор `sitemap.xml` / `sitemap-0.xml` / `sitemap_index.xml` (до 25 вложенных индексов, `<priority>`, `CDATA`), перехват SPA-навигации (`history.pushState`/`replaceState`/`popstate`/`hashchange`), подхват ссылок из раскрытых dropdown- и бургер-меню;
+  - новые флаги управления маршрутами: `--pages`, `--priority-only`, `--allow-url`, `--block-url`, `--dry-run` (предпросмотр найденных вкладок/маршрутов без клонирования) и отчёт CSP в `data/crawl.json`;
+  - MCP `clone_site` по умолчанию берёт `maxPages: 5` и поддерживает `pages` / `priorityOnly`;
+  - в корневой `app/layout.tsx` попадают только те верхнеуровневые `Header`/`Footer`, которые есть на **всех** страницах (больше нет фантомных футеров на standalone-страницах вроде `/signup` или `/dashboard/sign-up`);
+  - подстраницы с другой темой (`data-theme="dark"`) сохраняют свой `pageBg`, а общая шапка получает `usePathname()` + `aria-current="page"`.
+- **Анимации, WAAPI и состояния элементов:**
+  - сбалансированный парсер `@keyframes` (до 16 КБ без обрезки) + перенос `@property` (включая CORS-таблицы) в `app/globals.css`, синтез Web Animations API (`Element.prototype.animate`) в `@keyframes sb-wa-*`, 8-полевая трансляция CSS `animation`, `transform-origin`, `scroll-behavior: smooth` и отдельный экспорт `data/animations.json`;
+  - расширенный `<AnimateOnScroll>` (`blur-in`, `zoom-out`, `flip-up`, реальные `durationMs`/`delayMs`/`easing`/`distance`, `prefers-reduced-motion`, детерминированное раскрытие `data-sb-reveal` при снятии контрольных скриншотов);
+  - полные состояния `:hover`, `group` + `group-hover:*` (включая дочерние диффы `probeHover`), `:focus-visible` и `:active`.
+- **Вкладки внутри страниц (`src/output/interactive.mjs`):**
+  - поддержка нескольких независимых `role="tablist"` в одном компоненте (`tab`, `tab2`, `tab3`…) с переключением панелей (`role="tabpanel"`, включая `<code>`/`<pre>`), inline `<li role="tab">`, 2-кнопочных переключателей (`Monthly / Yearly`), смешанных таблистов (1 активная inline-кнопка + остальные в `.map()`, до 24 вкладок) и ссылочных вкладок с полем `cta`;
+  - фильтрация TOC-якорей заголовков (`<h1>`–`<h6>`) и перелив строк (`overflow lines`).
+- **Надёжность сборки, точность вёрстки и скорость:**
+  - раскрытие `display: contents` в `detectSections` (Framer/React-оболочки вокруг `<main>` больше не отбрасываются как `0×0`);
+  - валидные отрицательные линии сетки Tailwind (`-col-end-1` вместо `col-end--1`), незаморозка высоты `row-span-full` реек, сохранение `flex`/`grid` `layoutWrap` через `<main className="contents">`;
+  - очистка нестандартных атрибутов на `<svg>` (`size="22"` и др.) + детерминированный heal-фиксер `invalid-jsx-prop`;
+  - ускоренная нарезка `sectionShots` из единого full-page PNG (`filterType: 0`), жёсткие бюджеты времени в `autoScroll`/`snapshot`/`sectionShots`/`saveRawAssets`, мемоизация `hoverVal`, быстрый `isVisible()` и DOM `.click()` fallback в пробах;
+  - новый режим `design` (`site-blueprint design <url>`) для быстрого экспорта дизайн-системы одной страницы и обновлённые Windows-лаунчеры `site-blueprint.exe` / `sb.exe` v2.2.0 (`dist/RELEASE_NOTES_v2.2.0.md`).
 
 ## Что нового в 2.0
 
@@ -90,8 +115,10 @@ cp .env.example .env                  # и впиши LLM_API_KEY (можно б
 
 ```bash
 node bin/site-blueprint.mjs https://example.com --depth 2      # обойти сайт и собрать всё
+node bin/site-blueprint.mjs https://example.com --dry-run      # показать найденные разделы/вкладки без клонирования
+node bin/site-blueprint.mjs https://example.com --pages /,/pricing,/docs --no-llm   # снять выбранные страницы
+node bin/site-blueprint.mjs https://example.com -d 1 -p 5 --priority-only --no-llm  # только главные разделы и навигация
 npm start                                                       # спросит ссылку
-node bin/site-blueprint.mjs example.com -d 1 -p 5 --no-llm      # быстро и без нейросети
 node bin/site-blueprint.mjs --from output/example.com-20250101-1200 --provider gemini --model gemini-2.5-flash   # пересобрать без обхода
 
 node bin/site-blueprint.mjs listen --port 3005                  # приёмник для расширения
@@ -160,14 +187,14 @@ node bin/site-blueprint.mjs design https://example.com --out output/references -
 | --- | --- |
 | `SITE_CLONE_BLUEPRINT.md` | главный документ для ИИ-кодера |
 | `VERIFICATION_REPORT.md` | итог самопроверки: сборка (итерации и исправления), сходство по страницам и секциям, ссылки клона, что делать дальше |
-| `project/` | Next.js 16 + React 19 + Tailwind v4: `app/` (страницы, `layout.tsx`, `globals.css`), `components/layout`, `components/sections`, `components/interactive` (`MobileMenu`, `Modal`, `Cart`, `Disclosure`), `components/icons.tsx`, `lib/catalog.ts`, ассеты в `public/{images,svg,fonts,icons,media}` |
+| `project/` | Next.js 16 + React 19 + Tailwind v4: `app/` (страницы, `layout.tsx`, `globals.css`), `components/layout`, `components/sections`, `components/interactive` (`MobileMenu`, `Modal`, `Cart`, `Disclosure`, `AnimateOnScroll`), `components/icons.tsx`, `lib/catalog.ts`, ассеты в `public/{images,svg,fonts,icons,media}` |
 | `project/app/api/[...route]/route.ts` | мок-API: отвечает записанными ответами по методу, пути, query и `operationName` (GraphQL) |
 | `project/mocks/` | `registry.ts` (типизированный список моков) и `data/*.json` (тела ответов); помощники — в `project/lib/mock-api.ts` |
 | `snapshots/*.html` | автономные SingleFile-снимки страниц: без скриптов, с локальными ассетами и ссылками между снятыми страницами. Открываются офлайн |
 | `screenshots/` | `desktop/`, `mobile/`, `sections/`, `interactions/` (меню, модалки), `llm/` (кадры для модели) |
 | `content/*.md`, `pages/*.md` | тексты страниц в Markdown и подробные спецификации страниц |
 | `dom/*.html` | чистый DOM без скриптов и трекеров |
-| `data/` | `crawl.json` (страницы, пропуски, ассеты, трекеры), `design-tokens.json`, `pages/*.json`, `css/`, `api-mocks/` (`index.json` + ответы, уже замаскированные), `snapshots/` (сырьё снимков), `llm/` (ответы и кэш) |
+| `data/` | `crawl.json` (страницы, пропуски, ассеты, трекеры, CSP), `design-tokens.json`, `animations.json` (keyframes, `@property`, WAAPI, scroll-reveal), `pages/*.json`, `css/`, `api-mocks/` (`index.json` + ответы, уже замаскированные), `snapshots/` (сырьё снимков), `llm/` (ответы и кэш) |
 | `verify/` | `selfcheck.json`, `heal.json` (история сборки), `heal-backup/<итерация>/` (файлы до исправлений), `visual/` (`*-clone.png`, `*-diff.png`, `*-compare.png`); после команды `verify` — `report.md`, `report.json`, `*-compare.png` |
 | `../<папка>.zip` | архив для ИИ-кодера (без `data/pages`, `data/llm`, `data/snapshots`, `verify/heal-backup`, `node_modules`, `.next`) |
 
@@ -185,7 +212,9 @@ node bin/site-blueprint.mjs design https://example.com --out output/references -
 - бургер → `<MobileMenu>` (состояние `isOpen`, блокировка прокрутки, Esc);
 - триггеры диалогов → `<ModalTrigger>` / `<Modal>`; корзина → `<CartProvider>`, `<CartButton>`, `<AddToCart>` (дровер, состояние в `localStorage`, без оплаты);
 - `aria-expanded` и аккордеоны → `<Disclosure>`;
-- секции с вкладками становятся `'use client'` с `useState`, а панели показывают тексты, снятые пробами;
+- scroll-reveal блоки → `<AnimateOnScroll>` (с пресетами `fade-up`/`fade-in`/`zoom-in`/`zoom-out`/`blur-in`/`flip-up` и `prefers-reduced-motion`);
+- общая шапка сайта → активная подсветка текущего маршрута через `usePathname()` и `aria-current="page"`;
+- секции с вкладками (включая несколько tablist на секцию, inline `<li role="tab">`, 2-кнопочные и смешанные inline + `.map()` переключатели) становятся `'use client'` с `useState`, а панели переключают тексты и код, снятые пробами;
 - сетки товаров получают фильтр по категориям на `useState` (`lib/catalog.ts` → `filterCatalog`). Панель поиска и сортировки по цене — опция `--catalog-tools`: по умолчанию её нет, потому что на оригинале её тоже нет и она сдвигала вёрстку.
 
 ## Самопроверка: сборка, исправления, визуальная регрессия
@@ -246,6 +275,10 @@ node bin/site-blueprint.mjs verify output/example.com-20250101-1200 --routes /,/
 | --- | --- | --- |
 | `-d, --depth <n>` | 2 | глубина обхода ссылок |
 | `-p, --max-pages <n>` | 15 | максимум страниц |
+| `--pages <пути,…>` | | явный список разделов/вкладок для обхода (`/pricing,/docs,/about`) |
+| `--priority-only` | | обходить только приоритетные разделы (навигация, верхний уровень, sitemap) |
+| `--allow-url <glob,…>`, `--block-url <glob,…>` | | фильтры URL по glob-маскам (`--allow-url "/docs/*"`, `--block-url "*/blog/*"`) |
+| `--dry-run` | | только найти и вывести маршруты/вкладки сайта без клонирования |
 | `--per-template <n>` | 2 | сколько страниц одного шаблона брать (`/blog/*`) |
 | `--concurrency <n>` | 2 | параллельных страниц |
 | `--viewport`, `--mobile-viewport` | 1440x900, 390x844 | размеры окна |
@@ -351,18 +384,19 @@ LLM_VISION=auto                                 # off, если модель н�
 ## Тесты
 
 ```bash
-npm run test:unit         # 100 юнит-тестов в 13 файлах, офлайн, ~25 с
+npm run test:unit         # 115 юнит-тестов в 14 файлах, офлайн, ~25 с
 SB_NEXT_MODULES=/путь/к/node_modules npm run bench   # бенчмарк визуального сходства на 8 фикстурах (next build)
 npm test                  # E2E: локальный тестовый сайт + mock-LLM, весь конвейер
 npm run test:extension    # E2E расширения в Chromium: страница → CLI; --zip; --site (краулинг)
 npm run build:extension   # пересобрать extension/lib/inpage.js и версию в manifest.json
+npm run build:launcher    # пересобрать Windows-лаунчеры site-blueprint.exe / sb.exe / site-blueprint-cli.exe
 node scripts/build-extension.mjs --check   # только проверить, что расширение собрано из текущего src/
 ```
 
 - **Юнит-тесты** (`test/unit/*.test.mjs`, `node:test`): ZIP-формат захвата (round-trip, UTF-8, совместимость с unzip, zip-slip, лимиты, zip-бомбы, CRC), безопасность `listen` (Host 421, Origin 403, PNA-preflight, токен 401, 413/415, очередь, занятый порт), мок-API и маскирование, разбор ошибок сборки и патчи (в том числе через mock-OpenAI), санитайзер CSS/JSX, pixelmatch и снимки, интерактивные компоненты, сеть (повторы, докачка, имена), трекеры и хуки, проверки расширения (разрешения, подписи попапа, отсутствие удалённого кода, синтаксис всех JS). Интеграционный тест импорта запускает Chromium и пропускается, если его нет или задано `SB_SKIP_BROWSER=1`.
 - **`npm test`** поднимает локальный сайт-фикстуру (лендинг, тарифы, «о нас», блог, каталог на 48 товаров, REST + GraphQL, GA/GTM, веб-шрифты, закрытый в robots.txt раздел) и mock-LLM, затем проверяет моки, маскирование, отсутствие трекеров, снимки, интерактивные компоненты и отчёт. По умолчанию сборка пропускается (`--deps skip`). С `SB_TEST_NEXT_MODULES=/путь/к/node_modules` (там должны быть next, react, tailwind) выполняется настоящая `next build` и визуальная регрессия.
 - **`npm run bench`** клонирует фикстуры из `test/bench/` (SaaS-лендинг, документация с сайдбаром и TOC, магазин, legacy на Bootstrap 3 с float и иконочным шрифтом, bento-сетка, журнал с колонками и счётчиками, дашборд приложения) и многостраничный сайт из `npm test` (nimbus, 7 страниц). Без LLM, с настоящей `next build`. Пишет `BENCHMARK.md` и `bench-results.json`; код выхода 1, если не достигнута цель (`--min 0.85 --avg 0.99`). Флаги: `--only saas,docs`, `--keep` (оставить клоны).
-- **Последний прогон.** Юнит — 100/100. E2E без сборки — все проверки пройдены. E2E с настоящей сборкой — `next build` с первой попытки, визуальное сходство по секциям в среднем **100.0%**, минимум **99.9%** (было 95.7% / 76.0%). Бенчмарк — цель достигнута (таблица ниже). E2E расширения — страница → CLI, ZIP и обход сайта с robots.txt — пройдены.
+- **Последний прогон (v2.2.0).** Юнит — **115/115** (включая `test/unit/upgrades.test.mjs` на мультистраничность, анимации, вкладки, `display: contents`, изоляцию `app/layout.tsx`, SVG-очистку и `invalid-jsx-prop`). Эталонный 8-фикстурный бенчмарк (Windows, Next.js 16.4, 28 снимков desktop + mobile): среднее по секциям **~100.0%**, минимум **99.8%**, строгое **100.0%**, раскладка **99.7%**. На реальных продакшн-сайтах (`--max-pages 3 --priority-only --no-llm`, реальный `next build` + `pixelmatch`): `supabase.com` **97.3%** (мин 96.2%), `vercel.com` **96.1%**, `linear.app` **95.7%**, `framer.com` **89.7%**, `astro.build` **89.4%**, `stripe.com` **89.2%**, `tailwindcss.com` **87.8%**, `cal.com` **85.5%**, `webflow.com` **85.3%**, `playwright.dev` **81.2%** (7/7 вкладок). E2E расширения — страница → CLI, ZIP и обход сайта с robots.txt — пройдены.
 
 Контрольный прогон после исправлений выше (Linux, системный Chrome, Next.js 16.4): 28 снимков, по секциям в среднем **99.9 %**, минимум **99.1 %** (legacy, mobile), строгое 99.9 %, раскладка 99.9 %. Тот же прогон на коде до исправлений: `shop` не собирался, `docs` desktop — 42.4 %, `dash` — 92 %, `legacy` — 88–92 %. Цифры в таблице ниже — с более раннего прогона на другой машине.
 
