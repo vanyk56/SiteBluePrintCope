@@ -9,12 +9,23 @@ namespace SiteBlueprintCli
     {
         static int Main(string[] args)
         {
-            try
+#if MCP
+            args = new[] { "mcp" };
+#endif
+            // The MCP client owns stdin/stdout. Only Node may write to the protocol stream.
+            if (args.Length > 0 && args[0] == "mcp")
             {
-                Console.OutputEncoding = Encoding.UTF8;
-                Console.InputEncoding = Encoding.UTF8;
+                Console.SetOut(Console.Error);
             }
-            catch { }
+            else
+            {
+                try
+                {
+                    Console.OutputEncoding = new UTF8Encoding(false);
+                    Console.InputEncoding = new UTF8Encoding(false);
+                }
+                catch { }
+            }
 
             string toolRoot = ResolveToolRoot();
             string scriptPath = Path.Combine(toolRoot, "bin", "site-blueprint.mjs");
@@ -97,7 +108,7 @@ namespace SiteBlueprintCli
             if (File.Exists(Path.Combine(exeDir, "bin", "site-blueprint.mjs")))
                 return exeDir;
 
-            DirectoryInfo parent = Directory.GetParent(exeDir);
+            DirectoryInfo parent = Directory.GetParent(exeDir.TrimEnd(Path.DirectorySeparatorChar));
             string parentDir = parent != null ? parent.FullName : exeDir;
             if (File.Exists(Path.Combine(parentDir, "bin", "site-blueprint.mjs")))
                 return parentDir;

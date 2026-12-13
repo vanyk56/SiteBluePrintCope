@@ -9,6 +9,32 @@ const pkg = JSON.parse(await fsp.readFile(path.join(TOOL_DIR, 'package.json'), '
 
 export const MCP_TOOLS = [
   {
+    name: 'discover_pages',
+    description: 'List ranked site routes and navigation links before cloning. Pass selected paths to clone_site as pages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Starting HTTP(S) URL' },
+        maxPages: { type: 'integer', minimum: 1, maximum: 100, default: 100 },
+        priorityOnly: { type: 'boolean', default: false },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'export_design',
+    description: 'Save a single page design.json with layout, color, typography and spacing tokens, without generating a project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Page HTTP(S) URL' },
+        mobile: { type: 'boolean', default: true },
+        outDir: { type: 'string', description: 'Output base directory (default: output)' },
+      },
+      required: ['url'],
+    },
+  },
+  {
     name: 'clone_site',
     description: 'Clone a live website URL into a standalone Next.js 16 + React 19 + Tailwind CSS v4 project with Mock API, design tokens, and SITE_CLONE_BLUEPRINT.md.',
     inputSchema: {
@@ -90,6 +116,26 @@ async function listRuns() {
 }
 
 export async function handleMcpToolCall(name, args = {}) {
+  if (name === 'discover_pages' || name === 'export_design') {
+    const input = typeof args.url === 'string' ? args.url.trim() : '';
+    if (!input) throw new Error('url is required');
+    const url = normalizeUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : 'https://' + input);
+    if (!url || new URL(url).username || new URL(url).password) throw new Error('Expected HTTP(S) URL without credentials');
+    if (name === 'export_design') {
+      const { extractDesign } = await import('../design.mjs');
+      const designFile = await extractDesign(url, { ...DEFAULTS, out: args.outDir || 'output', mobile: args.mobile !== false });
+      return { ok: true, url, designFile, outDir: path.dirname(designFile) };
+    }
+    const maxPages = args.maxPages ?? 100;
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 100) throw new Error('maxPages must be an integer from 1 to 100');
+    const { crawl } = await import('../crawler.mjs');
+    const { origin, routes, sitemapCount } = await crawl(url, {
+      ...DEFAULTS, dryRun: true, depth: 1, maxPages, priorityOnly: args.priorityOnly === true,
+      mobile: false, assets: false, api: false, snapshot: false, interactions: false, captureScreenshots: false,
+    }, path.resolve('output'));
+    return { ok: true, url, origin, sitemapCount, routes };
+  }
+
   if (name === 'clone_site') {
     let url = String(args.url || '').trim();
     if (!url) throw new Error('url is required');
@@ -342,7 +388,14 @@ export async function startMcpServer({ input = process.stdin, write = null } = {
     catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); return; }
     const one = async (msg) => { try { return await handleMcpRequest(msg); } catch (e) { return msg && msg.id != null ? { jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: String((e && e.message) || e) } } : null; } };
     chain = chain.then(async () => {
-      if (Array.isArray(parsed)) { const out = (await Promise.all(parsed.map(one))).filter(Boolean); if (out.length) send(out); }
+      if (Array.isArray(parsed)) {
+        const out = [];
+        for (const msg of parsed) {
+          const result = await one(msg);
+          if (result) out.push(result);
+        }
+        if (out.length) send(out);
+      }
       else send(await one(parsed));
     });
   };

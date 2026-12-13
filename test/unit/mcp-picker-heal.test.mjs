@@ -25,7 +25,7 @@ test('MCP Server: initialize, ping, and tools/list follow JSON-RPC 2.0 spec', as
   assert.equal(listRes.id, 2);
   assert.equal(listRes.result.tools.length, MCP_TOOLS.length);
   const names = listRes.result.tools.map((t) => t.name);
-  for (const expected of ['clone_site', 'extract_design_tokens', 'pick_component', 'heal_project', 'verify_clone']) {
+  for (const expected of ['discover_pages', 'export_design', 'clone_site', 'extract_design_tokens', 'pick_component', 'heal_project', 'verify_clone']) {
     assert.ok(names.includes(expected), `missing tool: ${expected}`);
   }
 
@@ -190,4 +190,17 @@ test('Responsive Sibling Alignment: desktop & mobile siblings still merge into l
   });
   const code = site.components[0].code;
   assert.match(code, /text-2xl.*lg:text-5xl/, 'h1 paired across mobile (24px -> text-2xl) and desktop (48px -> lg:text-5xl) despite shifted _p');
+});
+
+test('MCP discovery and design reject invalid input before opening a browser', async () => {
+  for (const [name,args] of [
+    ['discover_pages', {url:'https://example.org',maxPages:101}],
+    ['discover_pages', {url:'file:///tmp/index.html'}],
+    ['export_design', {url:'https://user@example.org'}],
+    ['export_design', {}],
+  ]) {
+    const reply = await handleMcpRequest({jsonrpc:'2.0', id:42, method:'tools/call', params:{name,arguments:args}});
+    assert.equal(reply.result.isError, true);
+    assert.match(reply.result.content[0].text, /maxPages|HTTP|url is required/);
+  }
 });

@@ -24,6 +24,7 @@ namespace SiteBlueprintLauncher
 
     public class MainForm : Form
     {
+        private static readonly string AppVersion = typeof(MainForm).Assembly.GetName().Version.ToString(3);
         private TextBox txtUrl;
         private TextBox txtPages;
         private Button btnDiscover, btnDesign;
@@ -72,7 +73,7 @@ namespace SiteBlueprintLauncher
 
         private void InitializeComponent()
         {
-            this.Text = "site-blueprint v2.2.0 — AI Website Cloner";
+            this.Text = "site-blueprint v" + AppVersion + " — AI Website Cloner";
             this.Size = new Size(940, 720);
             this.MinimumSize = new Size(930, 600);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -91,7 +92,7 @@ namespace SiteBlueprintLauncher
 
             Label lblTitle = new Label
             {
-                Text = "⚡ site-blueprint v2.2.0",
+                Text = "⚡ site-blueprint v" + AppVersion,
                 Font = new Font("Segoe UI", 15f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(167, 139, 250), // Violet 400
                 AutoSize = true,
@@ -393,7 +394,7 @@ namespace SiteBlueprintLauncher
             this.Controls.Add(pnlControls);
             this.Controls.Add(pnlHeader);
 
-            AppendLog("⚡ site-blueprint v2.2.0 инициализирован. Рабочая папка: " + toolRoot, Color.Cyan);
+            AppendLog("⚡ site-blueprint v" + AppVersion + " инициализирован. Рабочая папка: " + toolRoot, Color.Cyan);
             AppendLog("💡 Введите ссылку на сайт и нажмите 'Клонировать', либо запустите сервер расширения.", Color.Gray);
         }
 

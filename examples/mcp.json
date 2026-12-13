@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "site-blueprint": {
+      "command": "node",
+      "args": ["C:/Tools/site-blueprint/bin/site-blueprint.mjs", "mcp"]
+    }
+  }
+}

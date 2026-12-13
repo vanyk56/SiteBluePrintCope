@@ -1,78 +1,43 @@
-// Build script for Windows executables (GUI and CLI launchers) using csc.exe
+// Build .NET Framework launchers with Windows csc, or Mono mcs on a cross-build host.
 import { execFileSync } from 'node:child_process';
-import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const distDir = path.join(rootDir, 'dist');
-if (!fs.existsSync(distDir)) fs.mkdirSync(distDir, { recursive: true });
-
-function findCsc() {
-  const candidates = [
-    'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
-    'C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe',
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+const root = fileURLToPath(new URL('../', import.meta.url));
+const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected three numeric version components');
+const dist = path.join(root, 'dist');
+const windows = process.platform === 'win32';
+const compiler = process.env.CSC || (windows ? ['Framework64','Framework']
+  .map(dir => path.join(process.env.WINDIR || 'C:\\Windows','Microsoft.NET',dir,'v4.0.30319','csc.exe'))
+  .find(file => fs.existsSync(file)) : 'mcs');
+if (!compiler) throw Error('Install .NET Framework compiler or set CSC');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'site-blueprint-cs-'));
+const targets = [
+  ['site-blueprint.exe','Launcher.cs',['-target:winexe','-r:System.Drawing.dll','-r:System.Windows.Forms.dll']],
+  ['sb.exe','CliLauncher.cs',['-target:exe']],
+  ['site-blueprint-mcp.exe','CliLauncher.cs',['-target:exe','-define:MCP']],
+];
+try {
+  const info = path.join(tmp, 'Version.cs');
+  fs.writeFileSync(info, `using System.Reflection;
+[assembly: AssemblyVersion("${version}.0")]
+[assembly: AssemblyFileVersion("${version}.0")]
+[assembly: AssemblyInformationalVersion("${version}")]
+[assembly: AssemblyProduct("site-blueprint")]
+`);
+  for (const [name, source, flags] of targets) {
+    execFileSync(compiler, ['-nologo','-optimize+',...flags, '-out:' + path.join(tmp,name),
+      info, path.join(root,'src','launcher',source)], {stdio:'inherit'});
   }
-  return null;
-}
-
-const csc = findCsc();
-if (!csc) {
-  console.error('✖ csc.exe (C# Compiler) не найден в C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\');
-  process.exit(1);
-}
-
-console.log('Компиляция Windows лаунчеров с помощью', csc);
-
-// 1. GUI Launcher (Windows Forms, target:winexe)
-const guiSrc = path.join(rootDir, 'src', 'launcher', 'Launcher.cs');
-const guiExe = path.join(rootDir, 'site-blueprint.exe');
-const distGuiExe = path.join(distDir, 'site-blueprint.exe');
-
-if (fs.existsSync(guiSrc)) {
-  try {
-    console.log('• Сборка GUI лаунчера: site-blueprint.exe...');
-    execFileSync(csc, [
-      '/nologo',
-      '/target:winexe',
-      '/optimize',
-      `/out:${guiExe}`,
-      guiSrc
-    ], { stdio: 'inherit' });
-    fs.copyFileSync(guiExe, distGuiExe);
-    console.log('  ✔ Готово: site-blueprint.exe и dist/site-blueprint.exe');
-  } catch (err) {
-    console.warn('  ! Не удалось перезаписать site-blueprint.exe (возможно, он сейчас открыт). Пропускаем.');
+  fs.mkdirSync(dist, {recursive:true});
+  for (const dir of [root,dist]) {
+    for (const [name] of targets) fs.copyFileSync(path.join(tmp,name),path.join(dir,name));
+    fs.copyFileSync(path.join(tmp,'sb.exe'),path.join(dir,'site-blueprint-cli.exe'));
   }
+  console.log('Built site-blueprint, sb, site-blueprint-cli, site-blueprint-mcp v' + version);
+} finally {
+  fs.rmSync(tmp, {recursive:true,force:true});
 }
-
-// 2. CLI Launcher (Console app, target:exe)
-const cliSrc = path.join(rootDir, 'src', 'launcher', 'CliLauncher.cs');
-const cliExe = path.join(rootDir, 'sb.exe');
-const cliNameExe = path.join(rootDir, 'site-blueprint-cli.exe');
-const distCliExe = path.join(distDir, 'sb.exe');
-const distCliNameExe = path.join(distDir, 'site-blueprint-cli.exe');
-
-if (fs.existsSync(cliSrc)) {
-  try {
-    console.log('• Сборка CLI лаунчера: sb.exe / site-blueprint-cli.exe...');
-    execFileSync(csc, [
-      '/nologo',
-      '/target:exe',
-      '/optimize',
-      `/out:${cliExe}`,
-      cliSrc
-    ], { stdio: 'inherit' });
-    fs.copyFileSync(cliExe, cliNameExe);
-    fs.copyFileSync(cliExe, distCliExe);
-    fs.copyFileSync(cliExe, distCliNameExe);
-    console.log('  ✔ Готово: sb.exe, site-blueprint-cli.exe и в dist/');
-  } catch (err) {
-    console.warn('  ! Ошибка сборки CLI лаунчера:', err.message);
-  }
-}
-
-console.log('\n✔ Процесс сборки лаунчеров завершён.');

@@ -163,12 +163,13 @@ async function fetchAssets(job, pk, tabId, list, pageOrigin, slug) {
       const a = todo[i++];
       if (job.cancelled || pk.assetBytes > LIMITS.maxTotalAssetBytes) return;
       const same = new URL(a.url).origin === pageOrigin;
-      let r = await fetchInWorker(a.url, { credentials: same ? 'include' : 'omit' });
+      const maxBytes = a.kind === 'video' ? Math.min(LIMITS.maxAssetBytes, 5 * 1048576) : LIMITS.maxAssetBytes;
+      let r = await fetchInWorker(a.url, { maxBytes, credentials: same ? 'include' : 'omit' });
       if (!r.ok && r.status === 0) { // CORS / no host permission → the same request from the page itself
-        const p = await call(tabId, 'fetchAsset', a.url, { maxBytes: LIMITS.pageFetchBytes }).catch(() => null);
+        const p = await call(tabId, 'fetchAsset', a.url, { maxBytes: Math.min(maxBytes, LIMITS.pageFetchBytes) }).catch(() => null);
         if (p && p.ok) r = { ok: true, contentType: p.contentType, bytes: b64ToBytes(p.b64) };
       }
-      if (r.ok && r.bytes.length && !/^text\/html/i.test(r.contentType)) { if (await pk.addAsset({ url: a.url, contentType: r.contentType, bytes: r.bytes, page: slug, kind: a.kind })) got++; }
+      if (r.ok && r.bytes.length && !/^text\/html/i.test(r.contentType)) { if (await pk.addAsset({ url: a.url, contentType: r.contentType, bytes: r.bytes, page: slug, kind: a.kind === 'video' ? 'media' : a.kind })) got++; }
       else job.assetFailed.add(a.url);
     }
   };
@@ -255,7 +256,7 @@ async function capturePage(job, pk, tabId, windowId, { depth = 0, from = null, o
     if (posts && !o.reload) warnings.push(`${posts} не-GET запрос(ов) до начала захвата: их тела доступны только с перезагрузкой (разреши доступ к сайту)`);
   }
   step('Картинки, шрифты, медиа');
-  const assets = [...(ex.assets || []), ...((sn && sn.resources) || []).filter((r) => /^(images|fonts|icons|media)$/.test(r.kind))];
+  const assets = [...(ex.assets || []), ...(state?.assets || []), ...((sn && sn.resources) || []).filter((r) => /^(images|fonts|icons|media)$/.test(r.kind))];
   const as = await fetchAssets(job, pk, tabId, assets, origin, pageSlug);
   for (const c of JSON.parse(cssJson || '[]')) await pk.addCss({ url: c.url, text: c.text, page: pageSlug });
   for (const c of extraCss) await pk.addCss({ url: c.href, text: c.text, page: pageSlug });

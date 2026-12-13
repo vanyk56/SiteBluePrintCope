@@ -27,12 +27,21 @@
   function canvasFrames(raw) {
     let n = 0;
     for (const [i, m] of (raw.media || []).entries()) {
-      if (!m || m.type !== 'canvas' || m.w < 80 || m.h < 40 || n >= 4) continue;
+      if (!m || !['canvas','video'].includes(m.type) || (m.type === 'video' && m.poster) || m.w < 80 || m.h < 40 || n >= 4) continue;
       const el = document.querySelector('[data-sb-media="' + i + '"]');
-      if (!el || typeof el.toDataURL !== 'function') continue;
+      if (!el) continue;
       try {
-        const d = el.toDataURL('image/png');
-        if (d && d.length > 2000 && d.length < 6e6) { m.snapshotData = d; n++; }
+        let surface = el;
+        if (m.type === 'video') {
+          if (el.readyState < 2 || !el.videoWidth || !el.videoHeight) continue;
+          surface = document.createElement('canvas');
+          const scale = Math.min(1, 1600 / Math.max(el.videoWidth, el.videoHeight));
+          surface.width = Math.round(el.videoWidth * scale);
+          surface.height = Math.round(el.videoHeight * scale);
+          surface.getContext('2d').drawImage(el, 0, 0, surface.width, surface.height);
+        }
+        const d = surface.toDataURL('image/png');
+        if (d && d.length > (m.type === 'video' ? 100 : 2000) && d.length < 6e6) { m.snapshotData = d; n++; }
       } catch (e) { /* tainted canvas (cross-origin images) */ }
     }
     return n;
@@ -43,7 +52,7 @@
     const add = (u, kind) => { if (!u || typeof u !== 'string' || u.startsWith('data:') || u.startsWith('blob:')) return; const a = abs(u); if (a && /^https?:/i.test(a) && !out.has(a)) out.set(a, kind); };
     for (const im of raw.images || []) add(im.src, 'images');
     for (const b of raw.bgImages || []) add(b.src, 'images');
-    for (const m of raw.media || []) { add(m.poster, 'images'); if (m.type === 'video' || m.type === 'audio') add(m.src, 'media'); }
+    for (const m of raw.media || []) { add(m.poster, 'images'); if (m.type === 'video' || m.type === 'audio') add(m.src, m.type === 'video' ? 'video' : 'media'); }
     const meta = raw.meta || {};
     for (const f of meta.favicons || []) add(f.href, 'icons');
     add(meta.ogImage, 'images');
@@ -117,8 +126,10 @@
     },
     async probe(opts = {}) {
       const r = await L.probeStateInPage({ interactive, ...opts });
+      const images = r.tabGroups.flatMap(group => group.items.flatMap(item => item.panelImages || []));
+      const assets = assetList({images});
       put('state', r);
-      return { tabGroups: r.tabGroups.length, expand: r.expand.length, dialogs: r.dialogs.length, dropdowns: r.dropdowns.length, details: r.details.length, clicks: r.clicks, blocked: r.blocked, ms: r.ms, error: r.error || null };
+      return { assets, tabGroups: r.tabGroups.length, expand: r.expand.length, dialogs: r.dialogs.length, dropdowns: r.dropdowns.length, details: r.details.length, clicks: r.clicks, blocked: r.blocked, ms: r.ms, error: r.error || null };
     },
     // --- full-page screenshot support (the worker scrolls + captureVisibleTab + stitches) ---
     async shotScroll(y, index) {

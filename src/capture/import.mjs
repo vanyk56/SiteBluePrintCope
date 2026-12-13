@@ -6,7 +6,7 @@
 import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { readZip, safeEntryName } from './zipread.mjs';
-import { decodePng, cropRows, makeSheets } from './png.mjs';
+import { loadPng, decodePng, cropRows, makeSheets } from './png.mjs';
 import { analyzeSections } from '../analyze/page.mjs';
 import { AssetStore } from '../crawl/assets.mjs';
 import { saveRawAssets } from '../crawl/saveassets.mjs';
@@ -144,13 +144,13 @@ export async function importCapture(file, opts = {}) {
     if (!raw || raw.error || !raw.tree) { skipped.push({ url: finalUrl, reason: 'страница без DOM-дерева: ' + ((raw && raw.error) || 'нет данных') }); continue; }
     if (raw.html) await writeText(path.join(outDir, 'dom', slug + '.html'), raw.html);
     delete raw.html;
-    // canvas frames read in the page (toDataURL) → static fallback images
+    // canvas and video frames read in the page (toDataURL) → static fallback images
     let ci = 0;
     for (const m of raw.media || []) {
       const d = m && typeof m.snapshotData === 'string' ? /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(m.snapshotData) : null;
       if (m) delete m.snapshotData;
       if (!d || opts.assets === false) continue;
-      const name = `canvas-${slug}-${++ci}.${d[1] === 'jpeg' ? 'jpg' : d[1]}`;
+      const name = `${m.type === 'video' ? 'poster' : 'canvas'}-${slug}-${++ci}.${d[1] === 'jpeg' ? 'jpg' : d[1]}`;
       await ensureDir(path.join(outDir, 'project', 'public', 'images'));
       await fsp.writeFile(path.join(outDir, 'project', 'public', 'images', name), Buffer.from(d[2], 'base64'));
       m.snapshot = '/images/' + name;
@@ -167,6 +167,22 @@ export async function importCapture(file, opts = {}) {
       const img = await decodePng(png);
       if (img) {
         shots.desktopTruncated = !!(p.screenshotInfo && p.screenshotInfo.truncated) || img.height + 40 < (raw.docHeight || 0);
+        // The extension stitches in CSS pixels. Use the same capture for bounded same-origin frame previews.
+        if (opts.assets !== false) {
+          const PNG = await loadPng();
+          for (const m of (raw.media || []).filter(m => m?.type === 'iframe' && m.sameOrigin).slice(0, 6)) {
+            const { x, y, w, h } = m;
+            if (![x,y,w,h].every(Number.isSafeInteger) || x < 0 || y < 0 || w < 32 || h < 32 ||
+                w * h > 4e6 || x+w > img.width || y+h > img.height) continue;
+            const frame = new PNG({width:w, height:h});
+            PNG.bitblt(img, frame, x, y, w, h, 0, 0);
+            const name = `frame-${slug}-${++ci}.png`;
+            const dir = path.join(outDir, 'project', 'public', 'images');
+            await ensureDir(dir);
+            await fsp.writeFile(path.join(dir, name), PNG.sync.write(frame));
+            m.snapshot = '/images/' + name;
+          }
+        }
         for (const s of sections) {
           const [, y, w, h] = s.node.r; if (h < 8 || w < 8) continue;
           const buf = await cropRows(img, y, Math.min(h, 5000)); if (!buf) continue;
@@ -191,7 +207,11 @@ export async function importCapture(file, opts = {}) {
     }
     const snap = jsonOf(files, p.snapshot);
     if (snaps && snap && snap.html) await snaps.add(slug, snap);
-    if (opts.assets !== false) await saveRawAssets(raw, assets, fonts, { timeoutMs: offline ? 20000 : 180000 });
+    if (opts.assets !== false) {
+      const panelImages = probes.tabGroups.flatMap(g => Array.isArray(g?.items) ?
+        g.items.flatMap(it => Array.isArray(it?.panelImages) ? it.panelImages.slice(0, 8) : []) : []).filter(im => typeof im?.src === 'string');
+      await saveRawAssets(raw, assets, fonts, { timeoutMs: offline ? 20000 : 180000, panelImages });
+    }
     const rec = {
       url: normalizeUrl(p.url) || finalUrl, finalUrl, slug, depth: +p.depth || 0, from: p.from ? slugMap.get(p.from) || null : null, status: 200,
       title: (raw.meta && raw.meta.title) || p.title || '', crawledAt: manifest.createdAt || new Date().toISOString(), ms: +p.ms || Date.now() - t1,

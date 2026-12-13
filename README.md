@@ -1,12 +1,16 @@
-# site-blueprint 2.2
+# site-blueprint 2.3.0
 
-[![Release](https://img.shields.io/badge/release-v2.2.0-10b981)](https://github.com/vanyk56/SiteBluePrintCope/releases/tag/v2.2.0)
+[![Version](https://img.shields.io/badge/version-v2.3.0-10b981)](dist/RELEASE_NOTES_v2.3.0.md)
 [![CI](https://github.com/vanyk56/SiteBluePrintCope/actions/workflows/ci.yml/badge.svg)](https://github.com/vanyk56/SiteBluePrintCope/actions)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20.12-brightgreen)](https://nodejs.org)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16%20%2B%20React%2019-black)](https://nextjs.org)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8)](https://tailwindcss.com)
 [![MCP Ready](https://img.shields.io/badge/MCP-Cursor%20%7C%20Claude%20Code-8b5cf6)](#mcp-сервер-для-cursor--claude-code--windsurf)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**Скачать 2.3.0** · [Windows с EXE](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-windows-v2.3.0.zip) · [Расширение Chrome](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-extension-v2.3.0.zip) · [MCP](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-mcp-v2.3.0.zip) · [SHA-256](dist/SHA256SUMS-v2.3.0.txt)
+
+Распакуйте архив Windows или MCP целиком. Установите Node.js 22.13+ и выполните `npm ci`, затем `npm run setup` в папке с package.json. Для запуска GUI откройте `site-blueprint.exe`. [Подключение MCP](docs/MCP.md) · [Установка расширения и лаунчеров](dist/RELEASE_NOTES_v2.3.0.md)
 
 [Изменения ядра и запуск](docs/CORE.md) · [Результаты измерений](docs/BENCHMARKS.md)
 
@@ -20,6 +24,13 @@
  (ваш браузер): ZIP или         вкладки / модалки / меню              LLM-разбор → блюпринт              VERIFICATION_REPORT.md
  POST в `listen` :3005
 ```
+
+## Что нового в 2.3
+
+- Для страниц с разными темами генератор сохраняет локальные переменные. Улучшена передача вариативных шрифтов, CSS-эффектов, видео и iframe.
+- Playwright проверяет портальные меню и вкладки с изображениями и таблицами, отслеживает движение при прокрутке и смену темы.
+- Обход учитывает канонический домен после редиректа и ждёт стабилизации страницы. Для сборки снижены приоритет и число потоков Rayon и Tokio.
+- В GUI появились поиск и выбор страниц, фильтр приоритетных маршрутов и быстрый экспорт дизайна. Два новых инструмента MCP доступны через отдельный Windows-лаунчер и через Node.js.
 
 ## Что нового в 2.2
 
@@ -162,7 +173,7 @@ node bin/site-blueprint.mjs design https://example.com --out output/references -
 }
 ```
 
-Доступные MCP-инструменты: `clone_site`, `extract_design_tokens`, `pick_component`, `heal_project`, `verify_clone`. `clone_site` возвращает абсолютные пути результата (`outDir`, `blueprint`, `project`, `designTokens`, `screenshots`), их можно сразу передавать в `pick_component` и `extract_design_tokens`. Запросы выполняются строго по очереди, сервер завершается, когда клиент закрывает соединение. Блюпринты и отчёты доступны как MCP-ресурсы `blueprint://<папка>/…` — из `./output` рабочей папки клиента и из папок, куда клонировали в этой сессии.
+Доступны семь MCP-инструментов — `discover_pages`, `export_design`, `clone_site`, `extract_design_tokens`, `pick_component`, `heal_project`, `verify_clone`. `clone_site` возвращает абсолютные пути результата (`outDir`, `blueprint`, `project`, `designTokens`, `screenshots`), их можно сразу передавать в `pick_component` и `extract_design_tokens`. Запросы выполняются строго по очереди, сервер завершается, когда клиент закрывает соединение. Блюпринты и отчёты доступны как MCP-ресурсы `blueprint://<папка>/…` — из `./output` рабочей папки клиента и из папок, куда клонировали в этой сессии.
 
 Результат появится в `output/<домен>-<дата-время>/`. Ответы LLM кэшируются в `data/llm/`: повторный запуск с теми же данными и моделью не тратит токены.
 
@@ -386,19 +397,21 @@ LLM_VISION=auto                                 # off, если модель н�
 ## Тесты
 
 ```bash
-npm run test:unit         # 115 юнит-тестов в 14 файлах, офлайн, ~25 с
+npm run test:unit         # модульные и интеграционные тесты
 SB_NEXT_MODULES=/путь/к/node_modules npm run bench   # бенчмарк визуального сходства на 8 фикстурах (next build)
 npm test                  # E2E: локальный тестовый сайт + mock-LLM, весь конвейер
 npm run test:extension    # E2E расширения в Chromium: страница → CLI; --zip; --site (краулинг)
 npm run build:extension   # пересобрать extension/lib/inpage.js и версию в manifest.json
-npm run build:launcher    # пересобрать Windows-лаунчеры site-blueprint.exe / sb.exe / site-blueprint-cli.exe
+npm run build:launcher    # пересобрать GUI, CLI и MCP для Windows
+npm run build:dist        # собрать EXE, три архива и список SHA-256
+node test/mcp-e2e.mjs     # проверить MCP по stdio на локальном сайте
 node scripts/build-extension.mjs --check   # только проверить, что расширение собрано из текущего src/
 ```
 
 - **Юнит-тесты** (`test/unit/*.test.mjs`, `node:test`): ZIP-формат захвата (round-trip, UTF-8, совместимость с unzip, zip-slip, лимиты, zip-бомбы, CRC), безопасность `listen` (Host 421, Origin 403, PNA-preflight, токен 401, 413/415, очередь, занятый порт), мок-API и маскирование, разбор ошибок сборки и патчи (в том числе через mock-OpenAI), санитайзер CSS/JSX, pixelmatch и снимки, интерактивные компоненты, сеть (повторы, докачка, имена), трекеры и хуки, проверки расширения (разрешения, подписи попапа, отсутствие удалённого кода, синтаксис всех JS). Интеграционный тест импорта запускает Chromium и пропускается, если его нет или задано `SB_SKIP_BROWSER=1`.
 - **`npm test`** поднимает локальный сайт-фикстуру (лендинг, тарифы, «о нас», блог, каталог на 48 товаров, REST + GraphQL, GA/GTM, веб-шрифты, закрытый в robots.txt раздел) и mock-LLM, затем проверяет моки, маскирование, отсутствие трекеров, снимки, интерактивные компоненты и отчёт. По умолчанию сборка пропускается (`--deps skip`). С `SB_TEST_NEXT_MODULES=/путь/к/node_modules` (там должны быть next, react, tailwind) выполняется настоящая `next build` и визуальная регрессия.
 - **`npm run bench`** клонирует фикстуры из `test/bench/` (SaaS-лендинг, документация с сайдбаром и TOC, магазин, legacy на Bootstrap 3 с float и иконочным шрифтом, bento-сетка, журнал с колонками и счётчиками, дашборд приложения) и многостраничный сайт из `npm test` (nimbus, 7 страниц). Без LLM, с настоящей `next build`. Пишет `BENCHMARK.md` и `bench-results.json`; код выхода 1, если не достигнута цель (`--min 0.85 --avg 0.99`). Флаги: `--only saas,docs`, `--keep` (оставить клоны).
-- **Последний прогон (v2.2.0).** Юнит — **115/115** (включая `test/unit/upgrades.test.mjs` на мультистраничность, анимации, вкладки, `display: contents`, изоляцию `app/layout.tsx`, SVG-очистку и `invalid-jsx-prop`). Эталонный 8-фикстурный бенчмарк (Windows, Next.js 16.4, 28 снимков desktop + mobile): среднее по секциям **~100.0%**, минимум **99.8%**, строгое **100.0%**, раскладка **99.7%**. На реальных продакшн-сайтах (`--max-pages 3 --priority-only --no-llm`, реальный `next build` + `pixelmatch`): `supabase.com` **97.3%** (мин 96.2%), `vercel.com` **96.1%**, `linear.app` **95.7%**, `framer.com` **89.7%**, `astro.build` **89.4%**, `stripe.com` **89.2%**, `tailwindcss.com` **87.8%**, `cal.com` **85.5%**, `webflow.com` **85.3%**, `playwright.dev` **81.2%** (7/7 вкладок). E2E расширения — страница → CLI, ZIP и обход сайта с robots.txt — пройдены.
+- **Прогон v2.2.0.** Юнит — **115/115** (включая `test/unit/upgrades.test.mjs` на мультистраничность, анимации, вкладки, `display: contents`, изоляцию `app/layout.tsx`, SVG-очистку и `invalid-jsx-prop`). Эталонный 8-фикстурный бенчмарк (Windows, Next.js 16.4, 28 снимков desktop + mobile): среднее по секциям **~100.0%**, минимум **99.8%**, строгое **100.0%**, раскладка **99.7%**. На реальных продакшн-сайтах (`--max-pages 3 --priority-only --no-llm`, реальный `next build` + `pixelmatch`): `supabase.com` **97.3%** (мин 96.2%), `vercel.com` **96.1%**, `linear.app` **95.7%**, `framer.com` **89.7%**, `astro.build` **89.4%**, `stripe.com` **89.2%**, `tailwindcss.com` **87.8%**, `cal.com` **85.5%**, `webflow.com` **85.3%**, `playwright.dev` **81.2%** (7/7 вкладок). E2E расширения — страница → CLI, ZIP и обход сайта с robots.txt — пройдены.
 
 Контрольный прогон после исправлений выше (Linux, системный Chrome, Next.js 16.4): 28 снимков, по секциям в среднем **99.9 %**, минимум **99.1 %** (legacy, mobile), строгое 99.9 %, раскладка 99.9 %. Тот же прогон на коде до исправлений: `shop` не собирался, `docs` desktop — 42.4 %, `dash` — 92 %, `legacy` — 88–92 %. Цифры в таблице ниже — с более раннего прогона на другой машине.
 

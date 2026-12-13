@@ -58,6 +58,7 @@ const srv = await startListenServer({ port: 0, out, maxUploadMb: 300 }, {
 });
 const userData = path.join(tmp, 'profile');
 const ctx = await chromium.launchPersistentContext(userData, {
+  ignoreDefaultArgs: ['--disable-extensions'],
   executablePath: exe, headless: true, viewport: { width: 1280, height: 800 }, acceptDownloads: true, downloadsPath: path.join(tmp, 'dl'),
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-first-run', '--no-default-browser-check'],
 });

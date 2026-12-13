@@ -39,6 +39,27 @@ test('захват как в расширении → ZIP → import → pipelin
     const call = (name, arg) => page.evaluate(([n, a]) => window.__sbCapture[n](a), [name, arg]);
     const pull = async (k) => { const n = await call('size', k); return n < 0 ? null : page.evaluate(([key, len]) => window.__sbCapture.slice(key, 0, len), [k, n]); };
 
+    await page.evaluate(async () => {
+      const frame = document.createElement('iframe');
+      frame.srcdoc = '<body style="background:tomato">Frame test</body>';
+      frame.width = '200';
+      frame.height = '100';
+      const loaded = new Promise(resolve => { frame.onload = resolve; });
+      document.body.append(frame);
+      await loaded;
+      const video = document.createElement('video');
+      video.muted = true;
+      video.width = 128;
+      video.height = 72;
+      video.preload = 'auto';
+      video.src = '/img/loop.webm';
+      const ready = new Promise((resolve,reject) => {
+        video.onloadeddata = resolve;
+        video.onerror = () => reject(new Error('video load failed'));
+      });
+      document.body.append(video);
+      await ready;
+    });
     const prep = await call('prepare', { scroll: true, budgetMs: 15000 });
     assert.ok(prep.steps >= 1, 'прокрутка для lazy-load');
     const cssMeta = await call('css');
@@ -61,7 +82,7 @@ test('захват как в расширении → ZIP → import → pipelin
     const api = apiRaw.map((e) => ({ ...e, url: redactor.url(e.url), body: e.body && /json/.test(e.contentType) ? JSON.stringify(redactor.json(JSON.parse(e.body))) : e.body, requestHeaders: redactor.headers(e.requestHeaders || {}), page: 'shop' }));
     const pk = new CapturePackager({ mode: 'page', origin: base, start: base + '/shop', extension: { name: 'site-blueprint', version: 'test' }, options: { api: true, state: true } });
     let assets = 0;
-    for (const a of ex.assets.slice(0, 25)) {
+    for (const a of [...st.assets, ...ex.assets].slice(0, 25)) {
       const r = await call('fetchAsset', a.url);
       if (r.ok && await pk.addAsset({ url: a.url, contentType: r.contentType, bytes: Buffer.from(r.b64, 'base64'), page: 'shop', kind: a.kind })) assets++;
     }
@@ -92,6 +113,11 @@ test('захват как в расширении → ZIP → import → pipelin
     assert.equal(crawl.source, 'extension'); assert.equal(crawl.pages.length, 1);
     assert.ok(crawl.assets.saved.length >= 3, `сохранено ассетов: ${crawl.assets.saved.length}`);
     const pg = await J(`data/pages/${crawl.pages[0].slug}.json`);
+    for (const type of ['iframe', 'video']) {
+      const media = pg.raw.media.find(m => m.type === type && m.snapshot);
+      assert.ok(media, type + ' preview missing');
+      assert.ok(fs.existsSync(path.join(dir, 'project/public', media.snapshot)));
+    }
     assert.ok(fs.existsSync(path.join(dir, pg.shots.desktop)), 'скриншот');
     assert.ok(pg.shots.sections.length >= 2, `кропы секций: ${pg.shots.sections.length}`);
     assert.ok(pg.probes.tabGroups.length >= 1 && pg.probes.source === 'extension');
