@@ -1,6 +1,6 @@
-# site-blueprint 2.3.0
+# site-blueprint 2.4.0
 
-[![Version](https://img.shields.io/badge/version-v2.3.0-10b981)](dist/RELEASE_NOTES_v2.3.0.md)
+[![Version](https://img.shields.io/badge/version-v2.4.0-10b981)](dist/RELEASE_NOTES_v2.4.0.md)
 [![CI](https://github.com/vanyk56/SiteBluePrintCope/actions/workflows/ci.yml/badge.svg)](https://github.com/vanyk56/SiteBluePrintCope/actions)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20.12-brightgreen)](https://nodejs.org)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16%20%2B%20React%2019-black)](https://nextjs.org)
@@ -8,9 +8,9 @@
 [![MCP Ready](https://img.shields.io/badge/MCP-Cursor%20%7C%20Claude%20Code-8b5cf6)](#mcp-сервер-для-cursor--claude-code--windsurf)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Скачать 2.3.0** · [Windows с EXE](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-windows-v2.3.0.zip) · [Расширение Chrome](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-extension-v2.3.0.zip) · [MCP](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-mcp-v2.3.0.zip) · [SHA-256](dist/SHA256SUMS-v2.3.0.txt)
+**Скачать 2.4.0** · [Windows с EXE](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-windows-v2.4.0.zip) · [Расширение Chrome](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-extension-v2.4.0.zip) · [MCP](https://raw.githubusercontent.com/vanyk56/SiteBluePrintCope/main/dist/site-blueprint-mcp-v2.4.0.zip) · [SHA-256](dist/SHA256SUMS-v2.4.0.txt)
 
-Распакуйте архив Windows или MCP целиком. Установите Node.js 22.13+ и выполните `npm ci`, затем `npm run setup` в папке с package.json. Для запуска GUI откройте `site-blueprint.exe`. [Подключение MCP](docs/MCP.md) · [Установка расширения и лаунчеров](dist/RELEASE_NOTES_v2.3.0.md)
+Распакуйте архив Windows или MCP целиком. Установите Node.js 22.13+ и выполните `npm ci`, затем `npm run setup` в папке с package.json. Для запуска GUI откройте `site-blueprint.exe`. [Подключение MCP](docs/MCP.md) · [Установка расширения и лаунчеров](dist/RELEASE_NOTES_v2.4.0.md)
 
 [Изменения ядра и запуск](docs/CORE.md) · [Результаты измерений](docs/BENCHMARKS.md)
 
@@ -24,6 +24,16 @@
  (ваш браузер): ZIP или         вкладки / модалки / меню              LLM-разбор → блюпринт              VERIFICATION_REPORT.md
  POST в `listen` :3005
 ```
+
+## Что нового в 2.4
+
+**9. Скачать изображения с сайта**. Запустите `sb.exe`, введите `9`, укажите ссылку и лимит страниц. Для текущей страницы введите `1`. В `site-blueprint.exe` есть одноимённая кнопка. Готовые файлы лежат в `output/<домен>-images-…/images/`, а список ссылок и ошибок — рядом в `manifest.json`.
+
+```powershell
+.\sb.exe images https://example.com --max-pages 30 --max-assets 1000
+```
+
+[Источники изображений и ограничения](docs/CORE.md#скачать-изображения-с-сайта)
 
 ## Что нового в 2.3
 

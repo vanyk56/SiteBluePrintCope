@@ -9,7 +9,7 @@ import path from 'node:path';
 import fsp from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { ensureDir, sha } from '../util.mjs';
-import { assetBaseName, pickExt, NameRegistry, unwrapProxy, safeName } from '../net/filenames.mjs';
+import { assetBaseName, sniffExt, pickExt, NameRegistry, unwrapProxy, safeName } from '../net/filenames.mjs';
 import { download, HostThrottle } from '../net/fetch.mjs';
 
 export const CATEGORIES = ['images', 'svg', 'fonts', 'icons', 'media'];
@@ -36,7 +36,7 @@ export class AssetStore {
    * @param {object} extra    { hooks, headers, cookiesFor(url) → Promise<string>, fetchImpl }
    */
   constructor(outDir, opts = {}, request = null, { hooks = null, headers = {}, cookiesFor = null, fetchImpl } = {}) {
-    this.root = path.join(outDir, 'project', 'public'); this.partDir = path.join(outDir, 'data', 'partial');
+    this.root = opts.imagesOnly ? outDir : path.join(outDir, 'project', 'public'); this.partDir = path.join(outDir, 'data', 'partial');
     this.opts = opts; this.request = request; this.hooks = hooks; this.headers = { ...headers }; this.cookiesFor = cookiesFor; this.fetchImpl = fetchImpl;
     this.maxBytes = (opts.maxAssetMb || 15) * 1048576; this.maxCount = opts.maxAssets || 400;
     this.bodies = new Map(); this.saved = new Map(); this.failed = new Map(); this.pending = new Map();
@@ -81,7 +81,7 @@ export class AssetStore {
       if (r.resumed) this.resumed++;
       return { buf: r.buf, ct: r.contentType };
     } catch (e) {
-      if ((kind === 'media' && hint !== 'audio') || e.tooLarge || e.status === 404 || e.status === 410 || !this.request) throw e;
+      if (this.opts.imagesOnly || (kind === 'media' && hint !== 'audio') || e.tooLarge || e.status === 404 || e.status === 410 || !this.request) throw e;
       // second transport: Playwright's request context (ignores TLS errors, uses the browser profile's cookies)
       const r = await this.request.get(url, { timeout: 25000, maxRedirects: 5 });
       if (!r.ok()) throw new Error('HTTP ' + r.status());
@@ -104,7 +104,16 @@ export class AssetStore {
     if (buf.length > this.limit(kind, hint)) { this.failed.set(url, 'too large'); return null; }
     if (/^text\/html/i.test(ct)) { this.failed.set(url, 'HTML вместо файла (защита/404-страница)'); return null; }
     const ext = pickExt({ url, contentType: ct, buf, fallback: kind === 'fonts' ? 'woff2' : 'bin' });
-    const category = categoryFor(kind, ext, url);
+    if (this.opts.imagesOnly) {
+      const image = /^(png|jpg|gif|webp|ico|avif|svg|bmp|tiff)$/.test(ext);
+      const signature = sniffExt(buf);
+      const tiff = ext === 'tiff' && /^(49492a00|4d4d002a)/.test(buf.subarray(0,4).toString('hex'));
+      if (!image || (!signature && !tiff)) { this.failed.set(url, 'не изображение'); return null; }
+      if (ext === 'svg' && /<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript:|<!DOCTYPE[^>]*\[/i.test(buf.toString('utf8'))) {
+        this.failed.set(url, 'активное содержимое SVG'); return null;
+      }
+    }
+    const category = this.opts.imagesOnly ? 'images' : categoryFor(kind, ext, url);
     const hash = crypto.createHash('sha256').update(buf).digest('hex');
     // content dedup: the same picture behind ?w=320 and ?w=640, or on two CDNs, is stored once
     // (byHash holds a promise so that two parallel downloads of identical bytes never race)
@@ -112,6 +121,7 @@ export class AssetStore {
       const dup = await this.byHash.get(hash);
       if (dup) { this.saved.set(url, { ...dup, url: short(url), alias: true }); this.dedup++; return dup.web; }
     }
+    if (this.opts.imagesOnly && this.byHash.size >= this.maxCount) { this.failed.set(url, 'limit'); return null; }
     let done; this.byHash.set(hash, new Promise((r) => { done = r; }));
     try {
       let base = assetBaseName(url, { hint, fallback: category.replace(/s$/, '') });
@@ -121,7 +131,7 @@ export class AssetStore {
       }
       const name = this.names.claim(category, base, ext, hash);
       const file = path.join(this.root, category, name);
-      const rec = { url: short(url), web: `/${category}/${name}`, file: path.posix.join('project/public', category, name), bytes: buf.length, kind: category, ext, hash: hash.slice(0, 16) };
+      const rec = { url: short(url), web: `/${category}/${name}`, file: path.posix.join(this.opts.imagesOnly ? '' : 'project/public', category, name), bytes: buf.length, kind: category, ext, hash: hash.slice(0, 16) };
       if (url !== unwrapProxy(url)) rec.original = unwrapProxy(url);
       await ensureDir(path.dirname(file));
       await fsp.writeFile(file, buf);

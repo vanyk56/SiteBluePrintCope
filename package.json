@@ -1,6 +1,6 @@
 {
   "name": "site-blueprint",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "URL or browser-extension capture -> design-system analysis -> Next.js 16 + Tailwind v4 project with mock API -> LLM -> SITE_CLONE_BLUEPRINT.md -> self-healing build + visual regression + MCP server",
   "type": "module",
   "bin": {

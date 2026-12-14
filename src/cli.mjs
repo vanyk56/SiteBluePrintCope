@@ -34,12 +34,20 @@ async function runInteractiveMenu(opts) {
   console.log(`  ${color.bold('6.')} 📦 Импортировать capture.zip из расширения`);
   console.log(`  ${color.bold('7.')} 🔌 Запустить MCP-сервер (для Cursor / Claude Code)`);
   console.log(`  ${color.bold('8.')} 🎨 Извлечь дизайн по ссылке`);
+  console.log(`  ${color.bold('9.')} 🖼️ Скачать изображения с сайта`);
   console.log(`  ${color.bold('0.')} ❌ Выход\n`);
 
-  const choice = (await askMenu(color.bold('  Выберите действие [1-8, 0] (по умолч. 1): '))) || '1';
+  const choice = (await askMenu(color.bold('  Выберите действие [1-9, 0] (по умолч. 1): '))) || '1';
   if (choice === '0' || choice.toLowerCase() === 'q') {
     console.log('  До встречи!');
     return { exit: true, code: 0 };
+  }
+  if (choice === '9') {
+    const url = await askMenu('  Ссылка на сайт: ');
+    if (!url) { log.error('Не указан URL.'); return {exit:true, code:2}; }
+    const limit = await askMenu(`  Сколько страниц обойти? (1 — только эта страница, Enter — ${opts.maxPages}): `);
+    if (limit) opts.maxPages = Number(limit);
+    return { cmd:'images', url };
   }
   if (choice === '8') {
     const url = await askMenu('  Ссылка на страницу: ');
@@ -107,7 +115,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (cli.version) { console.log(pkg.version); return 0; }
   const badNum = Object.entries(cli).find(([k, v]) => typeof v === 'number' && !Number.isFinite(v));
   if (badNum) { log.error(`Опция --${badNum[0].replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase())} ждёт число. См. site-blueprint --help`); return 2; }
-  const opts = { ...DEFAULTS, ...cli };
+  const opts = { ...DEFAULTS, ...cli, imagesOnly:false };
   log.setVerbose(!!opts.verbose);
   const t0 = Date.now();
   let cmd = positional[0];
@@ -128,6 +136,21 @@ export async function main(argv = process.argv.slice(2)) {
     cmd = res.cmd;
     if (res.url) url = res.url;
     if (res.arg) positional[1] = res.arg;
+  }
+  if (cmd === 'images') {
+    const input = url || positional[1] || opts.url;
+    if (!input) { log.error('Укажите ссылку: site-blueprint images https://example.com'); return 2; }
+    try {
+      const { downloadImages } = await import('./images.mjs');
+      const result = await downloadImages(input, { ...opts, depth: cli.depth ?? Math.max(0, opts.maxPages - 1) });
+      log.ok(`Сохранено изображений: ${result.files} (${humanBytes(result.bytes)}). Страниц: ${result.pages.length}. Дубликатов: ${result.dedup}.`);
+      if (result.failedCount) log.warn(`Не сохранено: ${result.failedCount}. Подробности в manifest.json.`);
+      if (result.files >= result.imageLimit) log.warn('Достигнут лимит файлов. Для увеличения используйте --max-assets.');
+      if (result.pages.length >= result.pageLimit) log.info('Достигнут лимит страниц. Для увеличения используйте --max-pages.');
+      console.log('Изображения: ' + result.directory);
+      console.log('Отчёт: ' + result.report);
+      return result.files === 0 && result.failedCount ? 1 : 0;
+    } catch (e) { log.error(e.message); return 1; }
   }
   if (cmd === 'design') {
     const { extractDesign } = await import('./design.mjs');

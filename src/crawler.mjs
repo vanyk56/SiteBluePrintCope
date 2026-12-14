@@ -4,6 +4,7 @@ import path from 'node:path';
 import { launchBrowser, newContext } from './browser.mjs';
 import { extractPage } from './inpage/extract.mjs';
 import { analyzeSections } from './analyze/page.mjs';
+import { collectImagesInPage } from './crawl/images.mjs';
 import { AssetStore } from './crawl/assets.mjs';
 import { saveRawAssets } from './crawl/saveassets.mjs';
 import { createHooks } from './core/hooks.mjs';
@@ -15,7 +16,7 @@ import { redirectTracker, rankCrawlCandidates, isEligibleCandidate, passesUrlFil
 import * as ops from './crawl/pageops.mjs';
 import { parseSize } from './config.mjs';
 import { log, color } from './log.mjs';
-import { normalizeUrl, isHtmlLike, sameSite, pageSlug, templateKey, sleep, writeJSON, writeText, kebab, humanBytes } from './util.mjs';
+import { normalizeUrl, isHtmlLike, sameSite, pageSlug, templateKey, limiter, sleep, writeJSON, writeText, kebab, humanBytes } from './util.mjs';
 
 const SKIP_RE = /\/(logout|log-out|signout|sign-out|wp-admin|wp-login\.php|cart|checkout|basket|my-account|cdn-cgi|wp-json|xmlrpc\.php)(\/|$)|[?&](replytocom|share|add-to-cart|action|print)=/i;
 const withTimeout = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${what}: таймаут ${ms / 1000}s`)), ms); })]).finally(() => clearTimeout(t)); };
@@ -179,6 +180,7 @@ export async function crawl(startUrl, opts, outDir) {
 
   function attachCapture(page, ref) {
     const pending = [];
+    const images = new Set();
     page.__sbRef = ref;
     const emitResponses = hooks.has('afterResponse');
     page.on('response', (res) => {
@@ -196,6 +198,10 @@ export async function crawl(startUrl, opts, outDir) {
           }
         }
         if (res.status() >= 300 || url.startsWith('data:')) return;
+        if (opts.imagesOnly) {
+          if (rt !== 'image' || !/^https?:/i.test(url) || trackerOf(url)) return;
+          images.add(url);
+        }
         if (rt === 'stylesheet') pending.push(res.text().then((t) => { if (!css.has(url) && t.length < 5e6) css.set(url, t); }).catch(() => {}));
         else if (opts.assets !== false && (rt === 'image' || rt === 'font' || (rt === 'media' && res.status() === 200 && +res.headers()['content-length'] > 0 && +res.headers()['content-length'] <= assets.limit('media')))) {
           const len = +(res.headers()['content-length'] || 0); if (len > assets.maxBytes) return;
@@ -203,7 +209,7 @@ export async function crawl(startUrl, opts, outDir) {
         }
       } catch {}
     });
-    return { flush: () => withTimeout(Promise.allSettled([...pending, sniffer ? sniffer.flush() : null]), 15000, 'network').catch(() => {}) };
+    return { images, flush: () => withTimeout(Promise.allSettled([...pending, sniffer ? sniffer.flush() : null]), 15000, 'network').catch(() => {}) };
   }
 
   // cross-origin stylesheets are unreadable from the page (CORS) — hand their captured text to the extractor
@@ -241,18 +247,39 @@ export async function crawl(startUrl, opts, outDir) {
     if (shots.length) await page.evaluate(() => scrollTo({top:0,behavior:'instant'})).catch(() => {});
   }
 
+  const downloadSlot = limiter(Math.max(1, opts.assetConcurrency || 6));
+  async function saveImages(page, cap) {
+    const data = await page.evaluate(collectImagesInPage);
+    await cap.flush();
+    const images = new Map(data.sources);
+    for (const url of cap.images) if (!images.has(url)) images.set(url, '');
+    await Promise.all([...images].map(([url,hint]) => downloadSlot(async () => {
+      if (!url.startsWith('data:') && trackerOf(url)) return;
+      await assets.save(url, 'images', hint);
+      assets.bodies.delete(url);
+    })));
+    return {title:data.title, links:data.links};
+  }
+
   async function processMobile(ctxM, url, slug, first) {
     const page = await ctxM.newPage();
     page.__sbRef = { slug, url, view: 'mobile' };
-    if (hooks.has('afterResponse')) page.on('response', (res) => { try { hooks.emit('afterResponse', { response: res, url: res.url(), status: res.status(), resourceType: res.request().resourceType(), page, slug }); } catch {} });
+    const imageCap = opts.imagesOnly ? attachCapture(page, page.__sbRef) : null;
+    if (!imageCap && hooks.has('afterResponse')) page.on('response', (res) => { try { hooks.emit('afterResponse', { response: res, url: res.url(), status: res.status(), resourceType: res.request().resourceType(), page, slug }); } catch {} });
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
+      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout });
       await ops.settle(page, 6000);
+      if (imageCap) {
+        const mobileUrl = normalizeUrl(page.url());
+        if (!response?.ok() || !mobileUrl || !inScope(mobileUrl) ||
+            !await checkRedirect({url, isSeed:false}, response, mobileUrl)) return null;
+      }
       if (opts.cookies && (await ops.dismissCookies(page))) await sleep(400);
       await ops.forceLazy(page);
       const scM = await ops.autoScroll(page);
       if (scM && scM.restored) log.debug(`scroll-reveal ${slug} (mobile): возвращено видимое состояние ${scM.restored} элем.`);
       await ops.waitAssets(page, 8000);
+      if (imageCap) return await saveImages(page, imageCap);
       await ops.finishAnimations(page);
       await provideCss(page);
       await hooks.emit('beforeExtract', { page, url, slug, view: 'mobile' });
@@ -310,6 +337,13 @@ export async function crawl(startUrl, opts, outDir) {
       const sc = await ops.autoScroll(page); mark('scroll');
       if (sc && sc.restored) log.debug(`scroll-reveal ${slug}: возвращено видимое состояние ${sc.restored} элем. (страница прячет их вне экрана)`);
       await ops.waitAssets(page); mark('assets-wait');
+      if (opts.imagesOnly) {
+        const result = await saveImages(page, cap);
+        const mobile = c.m && assets.files < assets.maxCount && await processMobile(c.m, finalUrl, slug, false);
+        if (mobile) result.links.push(...mobile.links);
+        log.ok(`${slug} · сохранено за весь обход ${assets.files} изображений (${humanBytes(assets.bytes)})`);
+        return {slug, url:it.url, finalUrl, depth:it.depth, status, ...result};
+      }
       await ops.finishAnimations(page);
       await provideCss(page);
       await hooks.emit('beforeExtract', { page, url: finalUrl, slug, view: 'desktop' });
@@ -379,7 +413,7 @@ export async function crawl(startUrl, opts, outDir) {
   async function worker(wi) {
     const c = await ctxFor(wi);
     for (;;) {
-      if (pages.length + active >= effectiveMaxPages) return;
+      if (pages.length + active >= effectiveMaxPages || (opts.imagesOnly && assets.files >= assets.maxCount)) return;
       const it = pickNext();
       if (!it) { if (active === 0) return; await sleep(150); continue; }
       active++;
@@ -464,6 +498,12 @@ export async function crawl(startUrl, opts, outDir) {
   } finally {
     await sheets?.close();
     await browser.close().catch(() => {});
+  }
+  if (opts.imagesOnly) {
+    const {saved,failed,bytes,files,dedup} = assets.manifest();
+    return {start, origin:canonical, pages:pages.map(({finalUrl}) => finalUrl), files, bytes, dedup,
+      saved:saved.map(({url,file,bytes,alias}) => ({url,file,bytes,alias})), failed, failedCount:assets.failed.size,
+      skipped, pageLimit:effectiveMaxPages, imageLimit:assets.maxCount};
   }
   // ---------- persist shared data ----------
   const cssIndex = []; let ci = 0;

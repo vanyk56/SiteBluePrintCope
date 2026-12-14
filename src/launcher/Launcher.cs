@@ -27,7 +27,7 @@ namespace SiteBlueprintLauncher
         private static readonly string AppVersion = typeof(MainForm).Assembly.GetName().Version.ToString(3);
         private TextBox txtUrl;
         private TextBox txtPages;
-        private Button btnDiscover, btnDesign;
+        private Button btnDiscover, btnDesign, btnImages;
         private CheckBox chkPriority;
         private Button btnStart;
         private Button btnStop;
@@ -115,7 +115,7 @@ namespace SiteBlueprintLauncher
             Panel pnlControls = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 196,
+                Height = 236,
                 Padding = new Padding(20, 10, 20, 10),
                 BackColor = Color.FromArgb(24, 24, 27)
             };
@@ -319,9 +319,11 @@ namespace SiteBlueprintLauncher
             chkPriority = new CheckBox {Text = "Только приоритетные", Location = new Point(394, 155), AutoSize = true};
             btnDiscover = new Button {Text = "🔍 Найти разделы", Location = new Point(580, 150), Size = new Size(145, 32), FlatStyle = FlatStyle.Flat};
             btnDesign = new Button {Text = "Экспорт дизайна", Location = new Point(735, 150), Size = new Size(145, 32), FlatStyle = FlatStyle.Flat};
+            btnImages = new Button {Text = "Скачать изображения с сайта", Location = new Point(20, 191), Size = new Size(245, 32), FlatStyle = FlatStyle.Flat};
+            btnImages.Click += BtnStart_Click;
             btnDiscover.Click += BtnStart_Click;
             btnDesign.Click += BtnStart_Click;
-            pnlControls.Controls.AddRange(new Control[]{lblRoutes, txtPages, chkPriority, btnDiscover, btnDesign});
+            pnlControls.Controls.AddRange(new Control[]{lblRoutes, txtPages, chkPriority, btnDiscover, btnDesign, btnImages});
             pnlControls.Controls.Add(lblUrl);
             pnlControls.Controls.Add(txtUrl);
             pnlControls.Controls.Add(btnPaste);
@@ -457,6 +459,7 @@ namespace SiteBlueprintLauncher
                 StartRunner(args.ToString(), "Экспорт дизайна");
                 return;
             }
+            if (sender == btnImages) args.Append("images ");
             args.AppendFormat("\"{0}\" ", url);
             if (chkPriority.Checked) args.Append("--priority-only ");
             if (sender == btnDiscover)
@@ -468,6 +471,12 @@ namespace SiteBlueprintLauncher
             if (txtPages.Text.Trim().Length > 0) args.AppendFormat("--pages \"{0}\" ", txtPages.Text.Trim());
             args.AppendFormat("--depth {0} ", (int)numDepth.Value);
             args.AppendFormat("--max-pages {0} ", (int)numPages.Value);
+
+            if (sender == btnImages)
+            {
+                StartRunner(args.ToString(), "Скачивание изображений");
+                return;
+            }
 
             if (!chkApi.Checked) args.Append("--no-api ");
             if (!chkSnapshots.Checked) args.Append("--no-snapshot ");
@@ -524,7 +533,7 @@ namespace SiteBlueprintLauncher
                 return;
             }
 
-            btnDiscover.Enabled = btnDesign.Enabled = false;
+            btnDiscover.Enabled = btnDesign.Enabled = btnImages.Enabled = false;
             btnStart.Visible = false;
             btnStop.Visible = true;
             progressBar.Visible = true;
@@ -563,7 +572,7 @@ namespace SiteBlueprintLauncher
                     this.BeginInvoke((Action)(() => {
                         int code = 0;
                         try { code = currentProcess.ExitCode; } catch { }
-                        btnDiscover.Enabled = btnDesign.Enabled = true;
+                        btnDiscover.Enabled = btnDesign.Enabled = btnImages.Enabled = true;
                         btnStart.Visible = true;
                         btnStop.Visible = false;
                         progressBar.Visible = false;
@@ -592,7 +601,7 @@ namespace SiteBlueprintLauncher
             }
             catch (Exception ex)
             {
-                btnDiscover.Enabled = btnDesign.Enabled = true;
+                btnDiscover.Enabled = btnDesign.Enabled = btnImages.Enabled = true;
                 btnStart.Visible = true;
                 btnStop.Visible = false;
                 progressBar.Visible = false;
